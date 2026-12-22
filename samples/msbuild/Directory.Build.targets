@@ -1,0 +1,28 @@
+<Project>
+  <!-- Shared command selection: local tool by default, quoted standalone EXE when SealForgeExe is set. -->
+  <PropertyGroup>
+    <SealForgeCommand Condition="'$(SealForgeExe)' == ''">dotnet tool run sealforge</SealForgeCommand>
+    <SealForgeCommand Condition="'$(SealForgeExe)' != ''">"$(SealForgeExe)"</SealForgeCommand>
+  </PropertyGroup>
+
+  <!--
+    Sign the built output once before the packaging step reads it.
+    When applying this to an existing project, preserve the existing target name,
+    order, conditions, BeforeTargets/AfterTargets, dependencies and file selection;
+    replace only the local signing command with the call below.
+
+    This hooks one explicit packaging target in this sample instead of wiring every
+    Build and Publish phase. The stamp prevents a second submission for an unchanged
+    output on repeated incremental builds. A failed Exec stops the build and the
+    packaging target does not run.
+  -->
+  <Target Name="SealForgeSignArtifact"
+          BeforeTargets="SealForgePackageArtifact"
+          Inputs="$(TargetPath)"
+          Outputs="$(IntermediateOutputPath)sealforge-sign.stamp"
+          Condition="'$(SealForgeEnabled)' == 'true' and '$(DesignTimeBuild)' != 'true' and '$(BuildingProject)' == 'true' and '$(TargetPath)' != '' and ('$(TargetFrameworks)' == '' or '$(TargetFramework)' != '')">
+    <Exec Command='$(SealForgeCommand) sign "$(TargetPath)" --in-place'
+          WorkingDirectory="$(MSBuildProjectDirectory)" />
+    <Touch Files="$(IntermediateOutputPath)sealforge-sign.stamp" AlwaysCreate="true" />
+  </Target>
+</Project>

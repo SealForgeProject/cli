@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <OutputType>Library</OutputType>
+    <AssemblyName>SampleConsumer</AssemblyName>
+    <SealForgeEnabled Condition="'$(SealForgeEnabled)' == ''">false</SealForgeEnabled>
+    <SealForgePackageDir Condition="'$(SealForgePackageDir)' == ''">$(OutputPath)package\</SealForgePackageDir>
+  </PropertyGroup>
+
+  <!--
+    Example downstream packaging step. It runs after Build and reads only the
+    file at $(TargetPath), which SealForgeSignArtifact has replaced in place
+    before this target starts. If signing fails, MSBuild stops and this step
+    does not run. If SealForgeEnabled is false, it packages the unsigned build.
+  -->
+  <Target Name="SealForgePackageArtifact"
+          AfterTargets="Build"
+          Condition="'$(DesignTimeBuild)' != 'true' and '$(BuildingProject)' == 'true' and '$(TargetPath)' != '' and ('$(TargetFrameworks)' == '' or '$(TargetFramework)' != '')">
+    <MakeDir Directories="$(SealForgePackageDir)" />
+    <Copy SourceFiles="$(TargetPath)" DestinationFolder="$(SealForgePackageDir)" />
+  </Target>
+</Project>
