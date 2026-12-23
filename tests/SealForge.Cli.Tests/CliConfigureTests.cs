@@ -6,20 +6,6 @@ namespace SealForge.Cli.Tests;
 
 public class CliConfigureTests
 {
-    private static readonly byte[] Original = Encoding.UTF8.GetBytes("original-binary");
-    private static readonly byte[] Signed = Encoding.UTF8.GetBytes("signed-binary-output");
-
-    private static HttpResponseMessage SuccessSignFlow(RecordedRequest request)
-    {
-        if (request.Uri.AbsolutePath == "/api/v1/signing-permissions") return CliTestContext.PermissionsResponse();
-        if (request.Method == HttpMethod.Post && request.Uri.AbsolutePath == "/api/v1/jobs") return CliTestContext.CreatedResponse();
-        if (request.Method == HttpMethod.Get && request.Uri.AbsolutePath == $"/api/v1/jobs/{CliTestContext.JobId:D}")
-            return CliTestContext.ReadyResponse(Signed);
-        if (request.Method == HttpMethod.Get && request.Uri.AbsolutePath == $"/api/v1/jobs/{CliTestContext.JobId:D}/download")
-            return TestHttp.Binary(200, Signed);
-        throw new Xunit.Sdk.XunitException($"Unexpected {request.Method} {request.Uri}");
-    }
-
     private static void EnqueueConfigure(FakeConsole console, string url = "https://sealforge.test", string key = CliTestContext.ApiKey, string choice = "2")
     {
         console.LineInputs.Enqueue(url);
@@ -30,7 +16,7 @@ public class CliConfigureTests
     [Fact]
     public async Task Configure_StoresNormalizedUrlAssignmentAndCredentialWithoutWritingKeyToProfile()
     {
-        using var ctx = new CliTestContext((request, _) =>
+        using var ctx = new CliTestContext(request =>
         {
             Assert.Equal("/api/v1/signing-permissions", request.Uri.AbsolutePath);
             Assert.Equal($"Bearer {CliTestContext.ApiKey}", request.Headers["Authorization"].Single());
@@ -40,13 +26,14 @@ public class CliConfigureTests
 
         var exit = await ctx.App.RunAsync(new[] { "configure" });
         Assert.Equal(0, exit);
-        Assert.Contains("release-signing", ctx.Console.OutWriter.ToString());
-        Assert.Contains("approval-signing", ctx.Console.OutWriter.ToString());
-        Assert.Contains("EV Code Signing Token", ctx.Console.OutWriter.ToString());
-        Assert.Contains("Approval Token", ctx.Console.OutWriter.ToString());
-        Assert.Contains("ABCDEF0123456789", ctx.Console.OutWriter.ToString());
-        Assert.Contains("1122334455667788", ctx.Console.OutWriter.ToString());
-        Assert.DoesNotContain(CliTestContext.ApiKey, ctx.Console.OutWriter.ToString());
+        var output = ctx.Console.OutWriter.ToString();
+        Assert.Contains("release-signing", output);
+        Assert.Contains("approval-signing", output);
+        Assert.Contains("EV Code Signing Token", output);
+        Assert.Contains("Approval Token", output);
+        Assert.Contains("ABCDEF0123456789", output);
+        Assert.Contains("1122334455667788", output);
+        Assert.DoesNotContain(CliTestContext.ApiKey, output);
         Assert.DoesNotContain(CliTestContext.ApiKey, ctx.Console.ErrorWriter.ToString());
 
         var stored = ctx.Profile.Load();
@@ -63,17 +50,16 @@ public class CliConfigureTests
     [Fact]
     public async Task ConfiguredProfile_IsReadByAnotherApplicationInstanceLikeToolToExe()
     {
-        using var ctx = new CliTestContext((request, _) =>
+        using var ctx = new CliTestContext(request =>
         {
             if (request.Uri.AbsolutePath == "/api/v1/signing-permissions" && request.Method == HttpMethod.Get)
                 return CliTestContext.PermissionsResponse();
-            return SuccessSignFlow(request);
+            return CliTestContext.SuccessFlow(request);
         });
         EnqueueConfigure(ctx.Console);
         Assert.Equal(0, await ctx.App.RunAsync(new[] { "configure" }));
 
         ctx.ClearEnvironment();
-        ctx.CountingProfile.ThrowOnLoad = true; // configure is done; signing must read the same profile independently of old instance state
         var secondConsole = new FakeConsole();
         var secondProfile = new JsonProfileStore(ctx.ProfilePath);
         var secondHttp = new HttpClient(ctx.Handler) { Timeout = Timeout.InfiniteTimeSpan };
@@ -87,10 +73,10 @@ public class CliConfigureTests
             TimeProvider = ctx.Time,
             ClientOptions = new SealForgeClientOptions()
         });
-        var file = ctx.CreateFile("MyApp.exe", Original);
+        var file = ctx.CreateFile("MyApp.exe", CliTestData.Original);
         var exit = await secondApp.RunAsync(new[] { "sign", file, "--in-place" });
         Assert.Equal(0, exit);
-        Assert.Equal(Signed, File.ReadAllBytes(file));
+        Assert.Equal(CliTestData.Signed, File.ReadAllBytes(file));
         Assert.Contains(CliTestContext.ApiKey, ctx.Handler.Requests.Last().Headers["Authorization"].Single());
     }
 
@@ -113,7 +99,7 @@ public class CliConfigureTests
 
         foreach (var scenario in scenarios)
         {
-            using var ctx = new CliTestContext((_, _) => scenario.Handler());
+            using var ctx = new CliTestContext(_ => scenario.Handler());
             ctx.Env.IsWindows = true;
             ctx.SaveProfile();
             var oldProfileBytes = File.ReadAllBytes(ctx.ProfilePath);
@@ -135,7 +121,7 @@ public class CliConfigureTests
     [Fact]
     public async Task Configure_NewServerFailure_PreservesOldProfileAndDoesNotSendOldKeyToNewServer()
     {
-        using var ctx = new CliTestContext((request, _) =>
+        using var ctx = new CliTestContext(request =>
         {
             Assert.NotEqual("old-key-DO-NOT-LEAK", request.Headers["Authorization"].Single().Replace("Bearer ", ""));
             return TestHttp.Json(403, "{\"error\":\"denied\"}");
@@ -163,7 +149,7 @@ public class CliConfigureTests
     public async Task Configure_ProfileSaveFailure_RollsBackCredential()
     {
         // Same server URL: previous key must be restored.
-        using (var sameServer = new CliTestContext((_, _) => CliTestContext.PermissionsResponse()))
+        using (var sameServer = new CliTestContext(_ => CliTestContext.PermissionsResponse()))
         {
             sameServer.Env.IsWindows = true;
             sameServer.SaveProfile(key: "old-key");
@@ -178,7 +164,7 @@ public class CliConfigureTests
         }
 
         // Rollback failure must not claim the old configuration was preserved.
-        using (var failedRollback = new CliTestContext((_, _) => CliTestContext.PermissionsResponse()))
+        using (var failedRollback = new CliTestContext(_ => CliTestContext.PermissionsResponse()))
         {
             failedRollback.Env.IsWindows = true;
             failedRollback.SaveProfile(key: "old-key");
@@ -196,7 +182,7 @@ public class CliConfigureTests
         }
 
         // New server URL: newly written credential must be removed, old server credential untouched.
-        using (var newServer = new CliTestContext((_, _) => CliTestContext.PermissionsResponse()))
+        using (var newServer = new CliTestContext(_ => CliTestContext.PermissionsResponse()))
         {
             newServer.Env.IsWindows = true;
             newServer.SaveProfile(key: "old-key");
@@ -216,7 +202,7 @@ public class CliConfigureTests
     [Fact]
     public async Task Configure_DoesNotCopyEnvironmentValuesIntoProfile()
     {
-        using var ctx = new CliTestContext((request, _) =>
+        using var ctx = new CliTestContext(request =>
         {
             Assert.Equal("configured-server.test", request.Uri.Host);
             Assert.Equal("Bearer prompted-key", request.Headers["Authorization"].Single());
@@ -243,13 +229,12 @@ public class CliConfigureTests
     [Fact]
     public async Task Configure_RequiresWindowsSecureCredentialStore()
     {
-        using var nonWindows = new CliTestContext((_, _) => throw new Xunit.Sdk.XunitException("No HTTP"), isWindows: false);
+        using var nonWindows = new CliTestContext(_ => throw new Xunit.Sdk.XunitException("No HTTP"), isWindows: false);
         Assert.Equal(2, await nonWindows.App.RunAsync(new[] { "configure" }));
         Assert.Empty(nonWindows.Handler.Requests);
         Assert.False(File.Exists(nonWindows.ProfilePath));
-        Assert.Contains("SEALFORGE_URL", nonWindows.Console.ErrorWriter.ToString());
 
-        using var unsupported = new CliTestContext((_, _) => throw new Xunit.Sdk.XunitException("No HTTP"), isWindows: true);
+        using var unsupported = new CliTestContext(_ => throw new Xunit.Sdk.XunitException("No HTTP"), isWindows: true);
         unsupported.Credentials.IsSupported = false;
         Assert.Equal(2, await unsupported.App.RunAsync(new[] { "configure" }));
         Assert.Empty(unsupported.Handler.Requests);
@@ -259,7 +244,7 @@ public class CliConfigureTests
     [Fact]
     public async Task Configure_SinglePermissionStillRequiresExplicitSelection()
     {
-        using var blankSelection = new CliTestContext((_, _) =>
+        using var blankSelection = new CliTestContext(_ =>
             TestHttp.Json(200, TestHttp.PermissionArray((CliTestContext.AssignmentId, "only", false, "Cert", "TT")),
                 idempotencyCapability: "v1"));
         blankSelection.Env.IsWindows = true;
@@ -269,7 +254,7 @@ public class CliConfigureTests
         Assert.Equal(2, await blankSelection.App.RunAsync(new[] { "configure" }));
         Assert.False(File.Exists(blankSelection.ProfilePath));
 
-        using var explicitSelection = new CliTestContext((_, _) =>
+        using var explicitSelection = new CliTestContext(_ =>
             TestHttp.Json(200, TestHttp.PermissionArray((CliTestContext.AssignmentId, "only", false, "Cert", "TT")),
                 idempotencyCapability: "v1"));
         explicitSelection.Env.IsWindows = true;

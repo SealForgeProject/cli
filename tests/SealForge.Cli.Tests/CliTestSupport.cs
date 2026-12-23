@@ -1,3 +1,4 @@
+using System.Text;
 using SealForge.Client;
 
 namespace SealForge.Cli.Tests;
@@ -8,21 +9,18 @@ public sealed class FakeConsole : ICliConsole
     public StringWriter ErrorWriter { get; } = new();
     public Queue<string?> LineInputs { get; } = new();
     public Queue<string?> SecretInputs { get; } = new();
-    public List<string> Prompts { get; } = new();
     public TextWriter? OutOverride { get; set; }
     public TextWriter Out => OutOverride ?? OutWriter;
     public TextWriter Error => ErrorWriter;
 
     public string? ReadLine(string prompt)
     {
-        Prompts.Add(prompt);
         OutWriter.Write(prompt);
         return LineInputs.Count > 0 ? LineInputs.Dequeue() : null;
     }
 
     public string? ReadSecret(string prompt)
     {
-        Prompts.Add(prompt);
         OutWriter.Write(prompt);
         return SecretInputs.Count > 0 ? SecretInputs.Dequeue() : null;
     }
@@ -40,18 +38,14 @@ public sealed class FakeCredentialStore : ICredentialStore
 {
     public Dictionary<string, string> Keys { get; } = new(StringComparer.Ordinal);
     public bool IsSupported { get; set; } = true;
-    public int Reads { get; private set; }
-    public int Writes { get; private set; }
     public Func<Uri, string, Exception?>? WriteFailure { get; set; }
     public string? Read(Uri serverBaseUri)
     {
-        Reads++;
         Keys.TryGetValue(SealForge.Client.ServerEndpoint.Normalize(serverBaseUri).AbsoluteUri, out var value);
         return value;
     }
     public void Write(Uri serverBaseUri, string apiKey)
     {
-        Writes++;
         var normalized = SealForge.Client.ServerEndpoint.Normalize(serverBaseUri);
         var failure = WriteFailure?.Invoke(normalized, apiKey);
         if (failure is not null) throw failure;
@@ -85,6 +79,12 @@ public sealed class CountingProfileStore : IProfileStore
     }
 }
 
+public static class CliTestData
+{
+    public static readonly byte[] Original = Encoding.UTF8.GetBytes("original-artifact-bytes");
+    public static readonly byte[] Signed = Encoding.UTF8.GetBytes("signed-verified-artifact-bytes");
+}
+
 public sealed class CliTestContext : IDisposable
 {
     public const string ApiKey = "cli-test-secret-key-DO-NOT-LEAK";
@@ -107,7 +107,7 @@ public sealed class CliTestContext : IDisposable
     public CliApplication App { get; }
 
     public CliTestContext(
-        Func<RecordedRequest, int, HttpResponseMessage> responder,
+        Func<RecordedRequest, HttpResponseMessage> responder,
         SealForgeClientOptions? options = null,
         bool isWindows = true,
         string? root = null)
@@ -121,8 +121,7 @@ public sealed class CliTestContext : IDisposable
         ProfilePath = Path.Combine(LocalAppData, "SealForge", "config.json");
         Profile = new JsonProfileStore(ProfilePath);
         CountingProfile = new CountingProfileStore(Profile);
-        var counter = 0;
-        Handler = new ScriptedHandler(request => responder(request, Interlocked.Increment(ref counter)));
+        Handler = new ScriptedHandler(responder);
         Http = new HttpClient(Handler) { Timeout = Timeout.InfiniteTimeSpan };
         App = new CliApplication(new CliServices
         {
@@ -172,20 +171,24 @@ public sealed class CliTestContext : IDisposable
         if (withCredential) Credentials.Keys[server] = key;
     }
 
-    public static string PermissionsJson(string? capability = "v1")
-    {
-        return TestHttp.PermissionArray(
-            (AssignmentId, "release-signing", false, "EV Code Signing Token", "ABCDEF0123456789"),
-            (SecondAssignmentId, "approval-signing", true, "Approval Token", "1122334455667788"));
-    }
-
     public static HttpResponseMessage PermissionsResponse(string? capability = "v1")
-        => TestHttp.Json(200, PermissionsJson(), idempotencyCapability: capability);
+        => TestHttp.Json(200, TestHttp.PermissionArray(
+            (AssignmentId, "release-signing", false, "EV Code Signing Token", "ABCDEF0123456789"),
+            (SecondAssignmentId, "approval-signing", true, "Approval Token", "1122334455667788")), idempotencyCapability: capability);
 
     public static HttpResponseMessage CreatedResponse(Guid? jobId = null, string status = "Queued")
     {
         var id = jobId ?? JobId;
         return TestHttp.Json(201, TestHttp.StatusJson(id, status), location: $"/api/v1/jobs/{id:D}");
+    }
+
+    public static HttpResponseMessage SuccessFlow(RecordedRequest request)
+    {
+        if (request.Uri.AbsolutePath == "/api/v1/signing-permissions") return PermissionsResponse();
+        if (request.Method == HttpMethod.Post) return CreatedResponse();
+        if (request.Uri.AbsolutePath == $"/api/v1/jobs/{JobId:D}") return ReadyResponse(CliTestData.Signed);
+        if (request.Uri.AbsolutePath == $"/api/v1/jobs/{JobId:D}/download") return TestHttp.Binary(200, CliTestData.Signed);
+        throw new Xunit.Sdk.XunitException($"Unexpected {request.Method} {request.Uri}");
     }
 
     public static HttpResponseMessage ReadyResponse(byte[] output, Guid? jobId = null)
@@ -194,20 +197,9 @@ public sealed class CliTestContext : IDisposable
         return TestHttp.Json(200, TestHttp.StatusJson(id, "ReadyForDownload", outputSha256: TestHttp.ShaHex(output)));
     }
 
-    public static string[] TempArtifactEntries(string directory, string fileName)
-    {
-        return Directory.GetFiles(directory, $".{fileName}.sealforge-*.tmp");
-    }
-
     public void Dispose()
     {
         Http.Dispose();
         try { Directory.Delete(TempRoot, recursive: true); } catch { }
     }
-}
-
-public static class CliTestHelpers
-{
-    public static (string Out, string Err) Output(CliTestContext ctx)
-        => (ctx.Console.OutWriter.ToString(), ctx.Console.ErrorWriter.ToString());
 }

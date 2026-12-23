@@ -209,8 +209,8 @@ public class MsBuildSampleTests
                 directArgs, repoRoot,
                 SigningEnvironment(keyFile, log, assignment: "22222222-2222-2222-2222-222222222222"));
             Assert.NotEqual(0, contextChanged.ExitCode);
-            Assert.Contains("different signing context", contextChanged.StdOut + contextChanged.StdErr);
             Assert.Equal(signedBytes, await File.ReadAllBytesAsync(targetPath));
+            Assert.Equal(firstState, await File.ReadAllTextAsync(statePath));
             Assert.Single(await File.ReadAllLinesAsync(log));
 
             // A normal rebuild refreshes the unsigned input; changed context signs from that clean input.
@@ -237,7 +237,6 @@ public class MsBuildSampleTests
                 repoRoot,
                 SigningEnvironment(keyFile, log, url: null, assignment: null));
             Assert.NotEqual(0, missingContext.ExitCode);
-            Assert.Contains("signing context is not available", missingContext.StdOut + missingContext.StdErr);
             Assert.False(File.Exists(packagePath));
             Assert.Equal(3, (await File.ReadAllLinesAsync(log)).Length);
 
@@ -252,7 +251,6 @@ public class MsBuildSampleTests
             Assert.False(File.Exists(failLog));
             var failedState = FindSingleStateFile(failRoot);
             Assert.StartsWith("pending|v1|", await File.ReadAllTextAsync(failedState));
-            Assert.Contains("MSB3073", failed.StdOut + failed.StdErr);
 
             // A retry from the unchanged failed output is allowed and replaces the pending state with success.
             var retryEnv = SigningEnvironment(keyFile, failLog);

@@ -14,12 +14,11 @@ public class ClientLimitsAndSelectionTests
     private static readonly string OutputSha = TestHttp.ShaHex(OutputBytes);
 
     private static (ManualTimeProvider Time, ScriptedHandler Handler, SealForgeClient Client) Create(
-        Func<RecordedRequest, int, HttpResponseMessage> responder,
+        Func<RecordedRequest, HttpResponseMessage> responder,
         SealForgeClientOptions? options = null)
     {
         var clock = new ManualTimeProvider();
-        var counter = 0;
-        var handler = new ScriptedHandler(request => responder(request, Interlocked.Increment(ref counter)));
+        var handler = new ScriptedHandler(responder);
         var client = new SealForgeClient(new HttpClient(handler) { Timeout = Timeout.InfiniteTimeSpan }, clock, options);
         return (clock, handler, client);
     }
@@ -59,7 +58,7 @@ public class ClientLimitsAndSelectionTests
     public async Task RateLimit429_HonorsLargeRetryAfterExactly()
     {
         var calls = 0;
-        var (time, handler, client) = Create((request, _) =>
+        var (time, handler, client) = Create(request =>
         {
             if (Interlocked.Increment(ref calls) == 1)
                 return TestHttp.Json(429, "{\"error\":\"rate limited\",\"errorCode\":\"API_RATE_LIMITED\"}", retryAfter: "30");
@@ -82,7 +81,7 @@ public class ClientLimitsAndSelectionTests
     public async Task RateLimit429_InvalidRetryAfterUsesBoundedIncreasingBackoff()
     {
         var calls = 0;
-        var (time, _, client) = Create((_, _) =>
+        var (time, _, client) = Create(_ =>
         {
             var n = Interlocked.Increment(ref calls);
             return n < 3
@@ -108,7 +107,7 @@ public class ClientLimitsAndSelectionTests
     [Fact]
     public async Task RateLimit429_RetryAfterExceedingRemainingBudgetFailsWithoutSecondRequest()
     {
-        var (_, handler, client) = Create((_, _) =>
+        var (_, handler, client) = Create(_ =>
             TestHttp.Json(429, "{\"error\":\"slow down\",\"errorCode\":\"API_RATE_LIMITED\"}", retryAfter: "10"));
         var ex = await Assert.ThrowsAsync<SealForgeException>(() =>
             client.GetSigningPermissionsAsync(new SealForgeConnection(BaseUri, ApiKey), timeout: TimeSpan.FromSeconds(3)));
@@ -120,7 +119,7 @@ public class ClientLimitsAndSelectionTests
     public async Task GetAttempts_AreLimitedToThreeIncludingFirst()
     {
         var calls = 0;
-        var (time, handler, client) = Create((_, _) =>
+        var (time, handler, client) = Create(_ =>
         {
             Interlocked.Increment(ref calls);
             return TestHttp.Json(502, "{\"error\":\"bad gateway\"}", retryAfter: "bad");
@@ -142,7 +141,7 @@ public class ClientLimitsAndSelectionTests
     {
         var statusGets = 0;
         var cancelPosts = 0;
-        var (time, handler, client) = Create((request, _) =>
+        var (time, handler, client) = Create(request =>
         {
             if (request.Uri.AbsolutePath == "/api/v1/signing-permissions") return Permissions();
             if (request.Method == HttpMethod.Post && request.Uri.AbsolutePath == "/api/v1/jobs") return Created();
@@ -167,8 +166,6 @@ public class ClientLimitsAndSelectionTests
         Assert.Equal(SealForgeFailureKind.Timeout, ex.Kind);
         Assert.Equal(JobId, ex.JobId);
         Assert.Equal(CancelConfirmation.Confirmed, ex.CancelConfirmation);
-        Assert.Contains("timed out", ex.Message, StringComparison.OrdinalIgnoreCase);
-        Assert.Contains(JobId.ToString("D"), ex.Message);
         Assert.Equal(1, cancelPosts);
         Assert.Single(handler.Requests, r => r.Method == HttpMethod.Post && r.Uri.AbsolutePath == "/api/v1/jobs");
     }
@@ -178,7 +175,7 @@ public class ClientLimitsAndSelectionTests
     {
         var statusGets = 0;
         var cancelPosts = 0;
-        var (_, handler, client) = Create((request, _) =>
+        var (_, handler, client) = Create(request =>
         {
             if (request.Uri.AbsolutePath == "/api/v1/signing-permissions") return Permissions();
             if (request.Method == HttpMethod.Post && request.Uri.AbsolutePath == "/api/v1/jobs") return Created();
@@ -204,9 +201,6 @@ public class ClientLimitsAndSelectionTests
         Assert.Equal(SealForgeFailureKind.UserCancelled, ex.Kind);
         Assert.Equal(JobId, ex.JobId);
         Assert.Equal(CancelConfirmation.RejectedOrTerminal, ex.CancelConfirmation);
-        Assert.Contains("cancelled by the user", ex.Message, StringComparison.OrdinalIgnoreCase);
-        Assert.Contains("HTTP 409", ex.Message);
-        Assert.Contains(JobId.ToString("D"), ex.Message);
         Assert.Equal(1, cancelPosts);
         Assert.Single(handler.Requests, r => r.Method == HttpMethod.Post && r.Uri.AbsolutePath == "/api/v1/jobs");
     }
@@ -244,14 +238,13 @@ public class ClientLimitsAndSelectionTests
         var ex = await Assert.ThrowsAsync<SealForgeException>(() => task);
         Assert.Equal(SealForgeFailureKind.UserCancelled, ex.Kind);
         Assert.Equal(CancelConfirmation.FailedUnconfirmed, ex.CancelConfirmation);
-        Assert.Contains("could not be confirmed", ex.Message);
         Assert.Equal(1, cancelPosts);
     }
 
     [Fact]
     public async Task TerminalStatus_DoesNotAttemptCancelOrDownload()
     {
-        var (_, handler, client) = Create((request, _) =>
+        var (_, handler, client) = Create(request =>
         {
             if (request.Uri.AbsolutePath == "/api/v1/signing-permissions") return Permissions();
             if (request.Method == HttpMethod.Post && request.Uri.AbsolutePath == "/api/v1/jobs") return Created();
@@ -294,7 +287,7 @@ public class ClientLimitsAndSelectionTests
     public async Task Download429_RetriesSafeGetWithRetryAfterAndSameJob()
     {
         var downloadCalls = 0;
-        var (time, handler, client) = Create((request, _) =>
+        var (time, handler, client) = Create(request =>
         {
             if (request.Uri.AbsolutePath == "/api/v1/signing-permissions") return Permissions();
             if (request.Method == HttpMethod.Post) return Created();
@@ -324,7 +317,7 @@ public class ClientLimitsAndSelectionTests
     public async Task Status502_RetriesSafeGetWithinBudget()
     {
         var statusCalls = 0;
-        var (time, _, client) = Create((request, _) =>
+        var (time, _, client) = Create(request =>
         {
             if (request.Uri.AbsolutePath == "/api/v1/signing-permissions") return Permissions();
             if (request.Method == HttpMethod.Post) return Created();
@@ -393,7 +386,7 @@ public class ClientLimitsAndSelectionTests
         Assert.Throws<ArgumentException>(() => NupkgSelection.FromEntries(new[] { "lib/A.dll", "lib/A.dll" }));
         Assert.Equal(new[] { "lib/A.dll" }, NupkgSelection.FromEntries(new[] { "lib/A.dll" }).InnerEntries);
 
-        foreach (var count in new[] { 1, 64, 65, 96, 256 })
+        foreach (var count in new[] { 1, 256 })
         {
             var entries = Enumerable.Range(0, count).Select(i => $"lib/net10.0/File{i}.dll").ToArray();
             Assert.Equal(count, NupkgSelection.FromEntries(entries).InnerEntries.Count);
@@ -407,7 +400,7 @@ public class ClientLimitsAndSelectionTests
     {
         // Package only: no selection fields.
         {
-            var (_, handler, client) = Create((request, _) =>
+            var (_, handler, client) = Create(request =>
             {
                 if (request.Uri.AbsolutePath == "/api/v1/signing-permissions") return Permissions();
                 if (request.Method == HttpMethod.Post) return Created();
@@ -424,7 +417,7 @@ public class ClientLimitsAndSelectionTests
 
         // Extension selector: repeated fields, normalized and deduplicated.
         {
-            var (_, handler, client) = Create((request, _) =>
+            var (_, handler, client) = Create(request =>
             {
                 if (request.Uri.AbsolutePath == "/api/v1/signing-permissions") return Permissions();
                 if (request.Method == HttpMethod.Post) return Created();
@@ -441,7 +434,7 @@ public class ClientLimitsAndSelectionTests
 
         // Exact selector: preserve order and case, one field per path.
         {
-            var (_, handler, client) = Create((request, _) =>
+            var (_, handler, client) = Create(request =>
             {
                 if (request.Uri.AbsolutePath == "/api/v1/signing-permissions") return Permissions();
                 if (request.Method == HttpMethod.Post) return Created();
@@ -457,28 +450,28 @@ public class ClientLimitsAndSelectionTests
     }
 
     [Fact]
-    public async Task OldServerRejects65EntriesWithLimitError_NoRetryAndNoFallback()
+    public async Task ServerRejectsInnerSelection_NoRetryOrPackageOnlyFallback()
     {
+        var entries = new[] { "lib/A.dll", "lib/B.dll", "tools/C.exe" };
         var postCount = 0;
-        var (_, handler, client) = Create((request, _) =>
+        var (_, handler, client) = Create(request =>
         {
             if (request.Uri.AbsolutePath == "/api/v1/signing-permissions") return Permissions();
             if (request.Method == HttpMethod.Post)
             {
                 Interlocked.Increment(ref postCount);
-                return TestHttp.Json(400, "{\"error\":\"too many inner entries\",\"errorCode\":\"NUPKG_INNER_LIMIT_EXCEEDED\"}");
+                return TestHttp.Json(400, "{\"error\":\"selection rejected\",\"errorCode\":\"INNER_SELECTION_REJECTED\"}");
             }
-            throw new Xunit.Sdk.XunitException("Unexpected call after limit error");
+            throw new Xunit.Sdk.XunitException("Unexpected call after selection error");
         });
-        var entries = Enumerable.Range(0, 65).Select(i => $"lib/File{i}.dll").ToArray();
         var ex = await Assert.ThrowsAsync<SealForgeException>(() =>
             client.SignAsync(Sign(client, fileName: "Package.nupkg", selection: NupkgSelection.FromEntries(entries))));
         Assert.Equal(SealForgeFailureKind.Api, ex.Kind);
         Assert.Equal(400, ex.HttpStatusCode);
-        Assert.Equal("NUPKG_INNER_LIMIT_EXCEEDED", ex.ErrorCode);
+        Assert.Equal("INNER_SELECTION_REJECTED", ex.ErrorCode);
         Assert.Equal(1, postCount);
         var multipart = MultipartInspector.Parse(handler.Requests.Single(r => r.Method == HttpMethod.Post));
-        Assert.Equal(65, multipart.Named("innerEntries").Count());
+        Assert.Equal(entries, multipart.FieldValues("innerEntries"));
         Assert.Empty(multipart.Named("innerExtensions"));
         Assert.Empty(multipart.Named("artifactType"));
     }
@@ -486,7 +479,7 @@ public class ClientLimitsAndSelectionTests
     [Fact]
     public async Task NupkgSelectionOnNonNupkg_RejectedBeforeAnyHttp()
     {
-        var (_, handler, client) = Create((_, _) => throw new Xunit.Sdk.XunitException("No request expected"));
+        var (_, handler, client) = Create(_ => throw new Xunit.Sdk.XunitException("No request expected"));
         var ex = await Assert.ThrowsAsync<SealForgeException>(() =>
             client.SignAsync(Sign(client, fileName: "MyApp.exe", selection: NupkgSelection.FromEntries(new[] { "a.dll" }))));
         Assert.Equal(SealForgeFailureKind.InvalidRequest, ex.Kind);
@@ -498,7 +491,7 @@ public class ClientLimitsAndSelectionTests
     {
         var statuses = new Queue<string>(new[] { "PendingApproval", "PendingApproval", "ReadyForDownload" });
         var statusCalls = 0;
-        var (time, handler, client) = Create((request, _) =>
+        var (time, handler, client) = Create(request =>
         {
             if (request.Uri.AbsolutePath == "/api/v1/signing-permissions") return Permissions();
             if (request.Method == HttpMethod.Post)

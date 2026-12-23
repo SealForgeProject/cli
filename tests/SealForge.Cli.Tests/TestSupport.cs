@@ -1,5 +1,4 @@
 using SealForge.Client;
-using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Text;
@@ -60,38 +59,6 @@ public sealed class ManualTimeProvider : TimeProvider
             }
             timer.Fire();
         }
-    }
-
-    public async Task AdvanceAsync(TimeSpan delta, Func<bool>? until = null)
-    {
-        Advance(delta);
-        for (var i = 0; i < 100; i++)
-        {
-            await Task.Yield();
-            if (until is null || until()) return;
-        }
-    }
-
-    private void Add(ManualTimer timer, DateTimeOffset due, long seq)
-    {
-        lock (_gate) _timers[(due.UtcTicks, seq)] = timer;
-    }
-
-    private void Remove(ManualTimer timer)
-    {
-        lock (_gate)
-        {
-            if (timer.Key is { } key)
-            {
-                _timers.Remove(key);
-                timer.Key = null;
-            }
-        }
-    }
-
-    private long NextSeq()
-    {
-        lock (_gate) return ++_seq;
     }
 
     private sealed class ManualTimer : ITimer
@@ -188,7 +155,6 @@ public sealed record RecordedRequest(
 public sealed class ScriptedHandler : HttpMessageHandler
 {
     private readonly Func<RecordedRequest, CancellationToken, Task<HttpResponseMessage>> _responder;
-    private int _requestCount;
 
     public ScriptedHandler(Func<RecordedRequest, CancellationToken, Task<HttpResponseMessage>> responder)
     {
@@ -201,7 +167,6 @@ public sealed class ScriptedHandler : HttpMessageHandler
     }
 
     public List<RecordedRequest> Requests { get; } = new();
-    public int RequestCount => Volatile.Read(ref _requestCount);
 
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
     {
@@ -218,7 +183,6 @@ public sealed class ScriptedHandler : HttpMessageHandler
             body,
             request.Content?.Headers.ContentType?.ToString());
         lock (Requests) Requests.Add(recorded);
-        Interlocked.Increment(ref _requestCount);
         return await _responder(recorded, cancellationToken).ConfigureAwait(false);
     }
 }
@@ -260,12 +224,6 @@ public static class TestHttp
         return response;
     }
 
-    public static string PermissionsJson(Guid assignmentId, string jsonArray = "", bool includeField = true)
-    {
-        var list = JsonSerializer.Deserialize<List<Dictionary<string, object?>>>(jsonArray) ?? new();
-        return JsonSerializer.Serialize(list);
-    }
-
     public static string PermissionArray(params (Guid Id, string Name, bool RequiresApproval, string Label, string Thumbprint)[] permissions)
     {
         var list = permissions.Select(p => new
@@ -300,13 +258,7 @@ public static class TestHttp
         return JsonSerializer.Serialize(dict);
     }
 
-    public static byte[] Sha(byte[] data) => System.Security.Cryptography.SHA256.HashData(data);
-    public static string ShaHex(byte[] data) => Convert.ToHexString(Sha(data)).ToLowerInvariant();
-}
-
-public sealed class CapturingProgress
-{
-    public List<SignEvent> Events { get; } = new();
+    public static string ShaHex(byte[] data) => Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(data)).ToLowerInvariant();
 }
 
 public sealed record MultipartPart(string Name, string? FileName, string ContentType, byte[] Data);
@@ -315,7 +267,6 @@ public sealed class ParsedMultipart
 {
     public List<MultipartPart> Parts { get; } = new();
     public IEnumerable<MultipartPart> Named(string name) => Parts.Where(p => p.Name == name);
-    public MultipartPart SingleField(string name) => Parts.Single(p => p.Name == name);
     public string[] FieldValues(string name) => Named(name).Select(p => Encoding.UTF8.GetString(p.Data)).ToArray();
 }
 

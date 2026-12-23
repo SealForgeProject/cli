@@ -21,7 +21,7 @@ public class CompatibilityScenarioTests
         public MemoryStream? Sink { get; set; }
     }
 
-    private static Scenario Create(Func<RecordedRequest, CancellationToken, Task<HttpResponseMessage>> responder)
+    private static Scenario Create(Func<RecordedRequest, HttpResponseMessage> responder)
     {
         var time = new ManualTimeProvider();
         var handler = new ScriptedHandler(responder);
@@ -47,11 +47,11 @@ public class CompatibilityScenarioTests
         TestHttp.Json(200, TestHttp.StatusJson(JobId, "ReadyForDownload", outputSha256: outputSha));
 
     [Fact]
-    public async Task FullServer_AllFourApiStages_Nupkg96_429Retry_IdempotentReplay_DigestVerified()
+    public async Task FullCapabilities_429RetryReplayAndDigestVerification_Nupkg96()
     {
         var permissionsCalls = 0;
         var submitCalls = 0;
-        var scenario = Create(async (request, _) =>
+        var scenario = Create(request =>
         {
             if (request.Uri.AbsolutePath == "/api/v1/signing-permissions")
             {
@@ -62,8 +62,8 @@ public class CompatibilityScenarioTests
             }
             if (request.Method == HttpMethod.Post && request.Uri.AbsolutePath == "/api/v1/jobs")
             {
-                var n = Interlocked.Increment(ref submitCalls);
-                if (n == 1) throw new HttpRequestException("response lost after create");
+                if (Interlocked.Increment(ref submitCalls) == 1)
+                    throw new HttpRequestException("response lost after create");
                 return TestHttp.Json(200, TestHttp.StatusJson(JobId, "PendingApproval"),
                     location: $"/api/v1/jobs/{JobId:D}", replay: "true");
             }
@@ -99,24 +99,23 @@ public class CompatibilityScenarioTests
     }
 
     [Fact]
-    public async Task IntermediateServer_OnlyIdempotencySupport_ReplaysButRefusesOutputWithoutDigest()
+    public async Task IdempotencyWithoutOutputDigest_ReplaysThenRejectsUnverifiedOutput()
     {
         var submitCalls = 0;
-        var scenario = Create((request, _) =>
+        var scenario = Create(request =>
         {
             if (request.Uri.AbsolutePath == "/api/v1/signing-permissions")
-                return Task.FromResult(TestHttp.Json(200, TestHttp.PermissionArray((AssignmentId, "release", false, "Cert", "TT")),
-                    idempotencyCapability: "v1"));
+                return TestHttp.Json(200, TestHttp.PermissionArray((AssignmentId, "release", false, "Cert", "TT")),
+                    idempotencyCapability: "v1");
             if (request.Method == HttpMethod.Post && request.Uri.AbsolutePath == "/api/v1/jobs")
             {
-                var n = Interlocked.Increment(ref submitCalls);
-                if (n == 1) throw new HttpRequestException("response lost");
-                return Task.FromResult(TestHttp.Json(200, TestHttp.StatusJson(JobId, "Queued"),
-                    location: $"/api/v1/jobs/{JobId:D}", replay: "true"));
+                if (Interlocked.Increment(ref submitCalls) == 1) throw new HttpRequestException("response lost");
+                return TestHttp.Json(200, TestHttp.StatusJson(JobId, "Queued"),
+                    location: $"/api/v1/jobs/{JobId:D}", replay: "true");
             }
             if (request.Method == HttpMethod.Get && request.Uri.AbsolutePath == $"/api/v1/jobs/{JobId:D}")
-                return Task.FromResult(Ready(null));
-            throw new Xunit.Sdk.XunitException("Download must not happen without digest.");
+                return Ready(null);
+            throw new Xunit.Sdk.XunitException("Unexpected request");
         });
 
         var task = scenario.Client.SignAsync(Request(scenario));
@@ -124,32 +123,34 @@ public class CompatibilityScenarioTests
         await Task.Delay(20);
         scenario.Time.Advance(TimeSpan.FromSeconds(2));
         var ex = await Assert.ThrowsAsync<SealForgeException>(() => task);
+
         Assert.Equal(SealForgeFailureKind.MissingOutputDigest, ex.Kind);
         Assert.Equal(JobId, ex.JobId);
         Assert.Equal(2, submitCalls);
-        Assert.Equal(2, scenario.Handler.Requests.Count(r => r.Method == HttpMethod.Post && r.Uri.AbsolutePath == "/api/v1/jobs"));
         var posts = scenario.Handler.Requests.Where(r => r.Method == HttpMethod.Post).ToArray();
+        Assert.Equal(2, posts.Length);
         Assert.Equal(posts[0].Headers["Idempotency-Key"].Single(), posts[1].Headers["Idempotency-Key"].Single());
         Assert.DoesNotContain(scenario.Handler.Requests, r => r.Uri.AbsolutePath.EndsWith("/download", StringComparison.Ordinal));
     }
 
     [Fact]
-    public async Task IntermediateServer_OnlyOutputDigest_VerifiesWithoutIdempotencySupport()
+    public async Task OutputDigestWithoutIdempotency_VerifiesOutputWithoutKey()
     {
-        var scenario = Create((request, _) =>
+        var scenario = Create(request =>
         {
             if (request.Uri.AbsolutePath == "/api/v1/signing-permissions")
-                return Task.FromResult(TestHttp.Json(200, TestHttp.PermissionArray((AssignmentId, "release", false, "Cert", "TT"))));
+                return TestHttp.Json(200, TestHttp.PermissionArray((AssignmentId, "release", false, "Cert", "TT")));
             if (request.Method == HttpMethod.Post && request.Uri.AbsolutePath == "/api/v1/jobs")
-                return Task.FromResult(TestHttp.Json(201, TestHttp.StatusJson(JobId, "Queued"), location: $"/api/v1/jobs/{JobId:D}"));
+                return TestHttp.Json(201, TestHttp.StatusJson(JobId, "Queued"), location: $"/api/v1/jobs/{JobId:D}");
             if (request.Method == HttpMethod.Get && request.Uri.AbsolutePath == $"/api/v1/jobs/{JobId:D}")
-                return Task.FromResult(Ready(OutputSha));
+                return Ready(OutputSha);
             if (request.Method == HttpMethod.Get && request.Uri.AbsolutePath == $"/api/v1/jobs/{JobId:D}/download")
-                return Task.FromResult(TestHttp.Binary(200, Output));
+                return TestHttp.Binary(200, Output);
             throw new Xunit.Sdk.XunitException("Unexpected");
         });
 
         var result = await scenario.Client.SignAsync(Request(scenario));
+
         Assert.Equal(JobId, result.JobId);
         Assert.False(result.SupportsIdempotency);
         Assert.Equal(OutputSha, result.OutputSha256);
@@ -159,16 +160,16 @@ public class CompatibilityScenarioTests
     }
 
     [Fact]
-    public async Task OriginalExaminedServer_NoIdempotencyAndNoDigest_WorksUntilOutputVerificationThenFailsSafely()
+    public async Task NoIdempotencyOrOutputDigest_RejectsUnverifiedOutputWithoutRetry()
     {
-        var scenario = Create((request, _) =>
+        var scenario = Create(request =>
         {
             if (request.Uri.AbsolutePath == "/api/v1/signing-permissions")
-                return Task.FromResult(TestHttp.Json(200, TestHttp.PermissionArray((AssignmentId, "release", false, "Cert", "TT"))));
+                return TestHttp.Json(200, TestHttp.PermissionArray((AssignmentId, "release", false, "Cert", "TT")));
             if (request.Method == HttpMethod.Post && request.Uri.AbsolutePath == "/api/v1/jobs")
-                return Task.FromResult(TestHttp.Json(201, TestHttp.StatusJson(JobId, "Queued"), location: $"/api/v1/jobs/{JobId:D}"));
+                return TestHttp.Json(201, TestHttp.StatusJson(JobId, "Queued"), location: $"/api/v1/jobs/{JobId:D}");
             if (request.Method == HttpMethod.Get && request.Uri.AbsolutePath == $"/api/v1/jobs/{JobId:D}")
-                return Task.FromResult(Ready(null));
+                return Ready(null);
             throw new Xunit.Sdk.XunitException("Unexpected");
         });
 
