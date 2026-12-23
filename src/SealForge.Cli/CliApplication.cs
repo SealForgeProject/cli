@@ -174,7 +174,7 @@ Sign options:
                                 fields. Cannot be combined with --inner-entry.
   --inner-entry <zip-path>      For .nupkg only: exact, case-sensitive ZIP entry path
                                 with forward slashes, at most 512 characters. Repeat
-                                the option for multiple entries (up to 256).
+                                the option for multiple entries (the CLI accepts up to 256 locally).
 
 Examples:
   sealforge sign "MyApp.exe" --in-place

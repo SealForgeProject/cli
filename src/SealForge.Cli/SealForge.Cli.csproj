@@ -17,6 +17,6 @@
     <ProjectReference Include="..\SealForge.Client\SealForge.Client.csproj" PrivateAssets="all" />
   </ItemGroup>
   <ItemGroup>
-    <None Include="..\..\README.md" Pack="true" PackagePath="/" />
+    <None Include="..\..\docs\nuget-readme.md" Pack="true" PackagePath="/README.md" />
   </ItemGroup>
 </Project>

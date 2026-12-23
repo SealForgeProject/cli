@@ -1,0 +1,66 @@
+# Signing flow
+
+The CLI signs one input file per invocation:
+
+- `.exe`, `.dll`, `.msi`, `.nupkg`
+- The input is replaced in place only after the signed output has been verified
+
+## Protocol
+
+All endpoints are under `/api/v1`:
+
+- `GET /api/v1/signing-permissions` — verifies the selected assignment and advertises optional idempotency support
+- `POST /api/v1/jobs` — submits one multipart artifact
+- `GET /api/v1/jobs/{jobId}` — polls the same live job
+- `GET /api/v1/jobs/{jobId}/download` — downloads the signed bytes
+- `POST /api/v1/jobs/{jobId}/cancel` — used at most once when cancelling or timing out an active known job
+
+The multipart form contains one `artifact` file part using only the file name and bytes, one canonical `assignmentId`, optional `clientCorrelationId`, and either repeated `innerExtensions`/`innerEntries` selector fields or neither. `artifactType` is never sent. No `/health` request is made before signing.
+
+## Retries and rate limits
+
+- HTTP 429 honors `Retry-After` and the API rate-limit error. A valid wait longer than the current bounded backoff is honored in full; missing or invalid values use increasing delays from 2 to 10 seconds.
+- A submission uses an `Idempotency-Key` only when the permissions response advertises `SealForge-Job-Idempotency: v1`. Without that support, `POST /api/v1/jobs` is sent once, including for 429 and ambiguous transport results.
+- With idempotency support, retries reuse the same key, file name, bytes, fields, and correlation value. A `200` replay must carry `Idempotency-Replayed: true` and a matching `Location`. `409 IDEMPOTENCY_IN_PROGRESS` waits and retries the same request; `422 IDEMPOTENCY_KEY_REUSED` is a definite failure. A new invocation generates a new key.
+- HTTP 401 and 403 stop immediately without retrying.
+- Safe GET requests retry limited transport failures and 502/503/504 responses.
+- If an error response body cannot be read after status and headers arrive, status and `Retry-After` are preserved; it is not turned into a generic transport result. A 429 is reported as a rate-limit error with its available `Retry-After` information.
+- Definitive submission errors (400, 404, 413, 415, 507, and others) are shown without changing the content, permission, or target. An ambiguous submission without idempotency support is reported as unknown and is not retried.
+
+## Job statuses
+
+| Status | Action |
+|---|---|
+| `Created`, `Queued`, `Processing` | Keep polling the same job. |
+| `PendingApproval` | Show that administrator approval is pending and poll the same job. |
+| `AwaitingPin` | Show that administrator intervention is required. Never prompt for a PIN. |
+| `BlockedByTokenState` | Show that intervention is required and wait on the same job. |
+| `ReadyForDownload` | Validate `outputSha256`, then download and verify. |
+| `Failed`, `Rejected`, `Cancelled`, `Expired` | Stop without downloading; show the safe error code and failure reason. |
+
+Unknown statuses, malformed responses, missing job IDs, and mismatched job IDs fail closed.
+
+## Output verification and file replacement
+
+When the live status is `ReadyForDownload`, `outputSha256` must be a 64-character lowercase hexadecimal SHA-256 value. It is read only from that status response. If it is missing or invalid, the command exits with code 6, reports the known `jobId`, does not download, does not create another job, and leaves the input file unchanged.
+
+The download must be HTTP 200 with `application/octet-stream` and a complete binary body. The client streams the bytes through SHA-256, checks `Content-Length` when present, rejects empty, partial, wrong-type, or mismatched downloads, and never keeps the whole file in memory. This verifies the downloaded bytes against `outputSha256`; it does not claim local certificate-chain verification.
+
+The verified output is written to a unique temporary file beside the target without overwriting an existing file. Before replacing the target, the input is checked again against the uploaded stream hash and size. The replacement is a single atomic move; the target is not deleted first. Temporary files are cleaned up on failure. On any failure, the original file (or an external change to it) is preserved and zero is returned only after a successful replacement.
+
+Concurrent CLI operations on the same target are excluded with a cross-process lock held for the whole asynchronous operation. The lock is released by the operating system if a process crashes. Different targets remain independent.
+
+On user cancellation or total timeout, an active known job gets at most one cancellation request with a short independent cleanup timeout. The result reports whether cancellation was confirmed; a conflict or failed cleanup does not replace the original timeout or cancellation reason.
+
+## Total timeout
+
+The single timeout budget starts before the permission request and covers upload, polling, waits, download, and local verification and replacement. The default is `00:15:00`. A wait that cannot fit in the remaining budget fails with timeout behavior.
+
+## NUPKG inner signing
+
+- No selector: package-only signing; neither selector field is sent.
+- `--inner-extensions`: comma-separated `.exe`/`.dll` values are normalized, deduplicated, and sent as separate `innerExtensions` fields.
+- `--inner-entry`: repeatable exact ZIP paths are sent as separate `innerEntries` fields in input order. Paths are case-sensitive, relative, at most 512 characters, use forward slashes, and must not be absolute, contain backslashes, empty segments, `.` or `..`, control characters, glob characters, colons, or duplicates.
+- The two selector modes cannot be combined and are valid only for `.nupkg` inputs.
+- The CLI rejects more than 256 exact inner entries locally as request validation. This is a client-side limit; it does not encode server thresholds or approval policy. If the server rejects a selection, show its safe error without truncating, splitting, retrying as package-only, or changing the selection.
+- Server-side rules for already-signed files and exact entries are not duplicated by the CLI.
