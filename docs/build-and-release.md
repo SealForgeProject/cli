@@ -46,18 +46,30 @@ The Windows EXE does not require a .NET installation on the target machine. The 
 
 ## Install the local tool from a trusted feed
 
-Keep an existing manifest and use a trusted NuGet source configuration and the version produced by the build:
+Keep an existing manifest and use an approved NuGet configuration and the version produced by the build. Add the tool only when it is missing; restore it when already registered. Use the approved NuGet configuration for both operations:
 
 ```powershell
-if (-not (Test-Path '.config/dotnet-tools.json') -and -not (Test-Path 'dotnet-tools.json')) {
+$version = '1.1.0'
+$nugetConfig = '<approved-NuGet.Config>'
+$manifest = '.config/dotnet-tools.json'
+if (-not (Test-Path $manifest) -and (Test-Path 'dotnet-tools.json')) {
+    $manifest = 'dotnet-tools.json'
+}
+if (-not (Test-Path $manifest)) {
     dotnet new tool-manifest --output .config
 }
-dotnet tool install SealForge.Cli --local --version <version>
-dotnet tool restore
+$registered = (Get-Content $manifest -Raw | ConvertFrom-Json).tools.PSObject.Properties.Name -contains 'SealForge.Cli'
+if ($registered) {
+    dotnet tool restore --configfile $nugetConfig
+} else {
+    dotnet tool install SealForge.Cli --local --version $version --configfile $nugetConfig
+}
+if ($LASTEXITCODE -ne 0) { throw 'SealForge tool setup failed; sign was not run.' }
 dotnet tool run sealforge configure
+if ($LASTEXITCODE -ne 0) { throw 'SealForge configure failed; sign was not run.' }
 ```
 
-`dotnet new tool-manifest` is needed only when the consumer has no manifest. `configure` is needed only for first use or after changing the Windows account or server. Do not put an API key in the manifest or package source configuration.
+`dotnet new tool-manifest` is needed only when the consumer has no manifest. `configure` is needed only for first use or after changing the Windows account or server; do not continue to signing when `configure` fails. In daily builds, use `dotnet tool restore --configfile $nugetConfig` for an already registered tool and then `dotnet tool run sealforge sign <artifact> --in-place`. Do not put an API key in the manifest or package source configuration.
 
 ## Package README
 

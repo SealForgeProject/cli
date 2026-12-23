@@ -14,24 +14,56 @@ SealForge CLI signs one Windows artifact at a time through a compatible SealForg
 
 ## Quick start
 
-With a compatible SealForge server and an available CLI distribution, sign on Windows with one of these options.
+Signing has two phases: first-time configuration and daily signing. If `configure` fails, stop and do not run `sign`.
+
+### First-time setup
+
+On Windows, configure stores the server URL and selected signing permission in the user profile and keeps the API key in Windows Credential Manager.
 
 Standalone EXE:
 
 ```powershell
 .\sealforge.exe configure
+if ($LASTEXITCODE -ne 0) { throw 'SealForge configure failed; sign was not run.' }
+```
+
+Local .NET tool from an approved NuGet configuration. Keep an existing tool manifest, add `SealForge.Cli` with `--version 1.1.0` only when it is missing, and restore it when already registered. Use the approved NuGet configuration for both install and restore:
+
+```powershell
+$manifest = '.config/dotnet-tools.json'
+if (-not (Test-Path $manifest) -and (Test-Path 'dotnet-tools.json')) {
+    $manifest = 'dotnet-tools.json'
+}
+if (-not (Test-Path $manifest)) {
+    dotnet new tool-manifest --output .config
+}
+$registered = (Get-Content $manifest -Raw | ConvertFrom-Json).tools.PSObject.Properties.Name -contains 'SealForge.Cli'
+if ($registered) {
+    dotnet tool restore --configfile <approved-NuGet.Config>
+} else {
+    dotnet tool install SealForge.Cli --local --version 1.1.0 --configfile <approved-NuGet.Config>
+}
+if ($LASTEXITCODE -ne 0) { throw 'SealForge tool setup failed; sign was not run.' }
+dotnet tool run sealforge configure
+if ($LASTEXITCODE -ne 0) { throw 'SealForge configure failed; sign was not run.' }
+```
+
+Choose one distribution. `configure` is needed only on first use or when the account or server changes.
+
+### Daily signing
+
+Standalone EXE:
+
+```powershell
 .\sealforge.exe sign "MyApp.exe" --in-place
 ```
 
-Existing local tool manifest:
+Local .NET tool:
 
 ```powershell
-dotnet tool restore
-dotnet tool run sealforge configure
+dotnet tool restore --configfile <approved-NuGet.Config>
 dotnet tool run sealforge sign "MyApp.exe" --in-place
 ```
-
-Choose one option. `configure` is needed only on first use or when the account or server changes; later checkouts use `dotnet tool restore`.
 
 ### Advanced: build from a Git checkout
 
@@ -41,12 +73,12 @@ Use a .NET SDK compatible with [`global.json`](global.json), then build, test, a
 dotnet restore SealForge.sln
 dotnet build SealForge.sln -c Release --no-restore
 dotnet test SealForge.sln -c Release --no-build
-pwsh ./scripts/build-release.ps1 -Version <version>
+pwsh ./scripts/build-release.ps1 -Version 1.1.0
 ```
 
 Outputs:
 
-- `artifacts/tool/SealForge.Cli.<version>.nupkg`
+- `artifacts/tool/SealForge.Cli.1.1.0.nupkg`
 - `artifacts/win-x64/sealforge.exe`
 
 See [build and distribution](docs/build-and-release.md) for details.
@@ -78,7 +110,6 @@ Configuration source priority is fixed:
 In CI, check all three values and the credential file before the build. Never put the API key in arguments, project files, manifests, logs, or example output.
 
 ```text
-sealforge configure
 sealforge sign <artifact> --in-place [--timeout <hh:mm:ss>] [--correlation-id <value>]
 sealforge sign <package.nupkg> --in-place --inner-extensions .dll,.exe
 sealforge sign <package.nupkg> --in-place --inner-entry <zip-path> [--inner-entry <zip-path> ...]
@@ -86,7 +117,7 @@ sealforge --help
 sealforge --version
 ```
 
-Existing target command replacement:
+Existing target command replacement (`SealForgeCommand` is defined in [samples/msbuild/Directory.Build.targets](samples/msbuild/Directory.Build.targets) and described in [MSBuild integration](docs/msbuild.md)):
 
 ```xml
 <Exec Command='$(SealForgeCommand) sign "$(TargetPath)" --in-place'
@@ -102,7 +133,7 @@ Exit codes:
 | 3 | Authentication or permission error |
 | 4 | API/transport error or ambiguous submission |
 | 5 | Job failed, rejected, cancelled, or expired |
-| 6 | Integrity or local file error |
+| 6 | Integrity or local file error; can also occur after a successful replacement when confirmation output fails |
 | 7 | Timeout |
 | 130 | User cancellation |
 
@@ -125,4 +156,4 @@ See [MSBuild integration](docs/msbuild.md), [Jenkins CI](docs/jenkins.md), [conf
 - Install the tool only from a trusted NuGet source. Use a dedicated, least-privileged CI client and a Jenkins Secret file credential; never bind production keys to pull-request builds.
 - TLS validation remains enabled and redirects are disabled for credential-bearing requests. Verify the `outputSha256` requirement above before release use; the CLI does not claim local certificate-chain verification.
 - Report suspected vulnerabilities privately as described in the [SealForge security policy](https://github.com/SealForgeProject/sealforge/blob/main/SECURITY.md): `security [at] getsealforge [dot] com`. Do not open a public issue.
-- Project metadata declares Apache-2.0. This repository does not currently contain a `LICENSE` file; do not assume additional license terms until one is added.
+- Licensed under the Apache License, Version 2.0; see [LICENSE](LICENSE).

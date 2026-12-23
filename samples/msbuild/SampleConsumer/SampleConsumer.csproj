@@ -11,13 +11,16 @@
   </PropertyGroup>
 
   <!--
-    Example downstream packaging step. It runs after Build and reads only the
-    file at $(TargetPath), which SealForgeSignArtifact has replaced in place
-    before this target starts. If signing fails, MSBuild stops and this step
-    does not run. If SealForgeEnabled is false, it packages the unsigned build.
+    Example downstream packaging step. It runs after Build and has an explicit
+    dependency on SealForgeSignArtifact, so packaging cannot copy the artifact
+    unless signing completed and the verified signed output is in place. A wrong
+    SealForgeBeforeTargets value cannot let an unsigned package through. If
+    signing fails, MSBuild stops and this step does not run. If SealForgeEnabled
+    is false, it packages the unsigned build.
   -->
   <Target Name="SealForgePackageArtifact"
           AfterTargets="Build"
+          DependsOnTargets="SealForgeSignArtifact"
           Condition="'$(DesignTimeBuild)' != 'true' and '$(BuildingProject)' == 'true' and '$(TargetPath)' != '' and ('$(TargetFrameworks)' == '' or '$(TargetFramework)' != '')">
     <MakeDir Directories="$(SealForgePackageDir)" />
     <Copy SourceFiles="$(TargetPath)" DestinationFolder="$(SealForgePackageDir)" />

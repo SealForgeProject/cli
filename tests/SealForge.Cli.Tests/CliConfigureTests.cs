@@ -200,6 +200,25 @@ public class CliConfigureTests
     }
 
     [Fact]
+    public async Task Configure_OutputFailureAfterSave_DoesNotClaimOldConfigurationWasPreserved()
+    {
+        using var ctx = new CliTestContext(_ => CliTestContext.PermissionsResponse());
+        ctx.Env.IsWindows = true;
+        ctx.SaveProfile();
+        ctx.Console.OutOverride = new ThrowOnSavedWriter();
+        EnqueueConfigure(ctx.Console, key: "replacement-key");
+
+        var exit = await ctx.App.RunAsync(new[] { "configure" });
+
+        Assert.Equal(2, exit);
+        Assert.Equal(CliTestContext.SecondAssignmentId, ctx.Profile.Load()!.AssignmentId);
+        Assert.Equal("replacement-key", ctx.Credentials.Keys["https://sealforge.test/"]);
+        Assert.DoesNotContain("preserved", ctx.Console.ErrorWriter.ToString(), StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("saved", ctx.Console.ErrorWriter.ToString(), StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("replacement-key", ctx.Console.ErrorWriter.ToString());
+    }
+
+    [Fact]
     public async Task Configure_DoesNotCopyEnvironmentValuesIntoProfile()
     {
         using var ctx = new CliTestContext(request =>
@@ -263,5 +282,17 @@ public class CliConfigureTests
         explicitSelection.Console.LineInputs.Enqueue("1");
         Assert.Equal(0, await explicitSelection.App.RunAsync(new[] { "configure" }));
         Assert.Equal(CliTestContext.AssignmentId, explicitSelection.Profile.Load()!.AssignmentId);
+    }
+
+    private sealed class ThrowOnSavedWriter : TextWriter
+    {
+        public override Encoding Encoding => Encoding.UTF8;
+        public override void Write(char value) { }
+        public override void Write(string? value) { }
+        public override void WriteLine(string? value)
+        {
+            if (value is not null && value.StartsWith("Configuration saved", StringComparison.Ordinal))
+                throw new IOException("console output unavailable");
+        }
     }
 }

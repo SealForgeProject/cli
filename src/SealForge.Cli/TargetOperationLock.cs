@@ -36,14 +36,14 @@ internal sealed class TargetOperationLock : IDisposable
         FileStream stream;
         try
         {
-            var lockDirectory = Path.Combine(Path.GetTempPath(), "sealforge-cli-locks");
+            var lockDirectory = Path.Combine(GetLockRoot(), "SealForge", "locks");
             Directory.CreateDirectory(lockDirectory);
             var lockPath = Path.Combine(lockDirectory, key + ".lock");
             try
             {
                 stream = new FileStream(lockPath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None, bufferSize: 1, FileOptions.None);
             }
-            catch (IOException ex)
+            catch (IOException ex) when (IsLockContention(ex))
             {
                 throw new TargetLockBusyException("Another signing operation is already using this file.", ex);
             }
@@ -54,6 +54,27 @@ internal sealed class TargetOperationLock : IDisposable
             throw;
         }
         return new TargetOperationLock(key, stream);
+    }
+
+    private static string GetLockRoot()
+    {
+        var localData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        if (!string.IsNullOrWhiteSpace(localData))
+            return localData;
+        var profile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        if (!string.IsNullOrWhiteSpace(profile))
+            return profile;
+        return AppContext.BaseDirectory;
+    }
+
+    private static bool IsLockContention(IOException ex)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            var win32 = ex.HResult & 0xFFFF;
+            return win32 is 32 or 33; // ERROR_SHARING_VIOLATION, ERROR_LOCK_VIOLATION
+        }
+        return ex.HResult is 11 or 35; // EAGAIN/EWOULDBLOCK on Linux and macOS
     }
 
     public void Dispose()

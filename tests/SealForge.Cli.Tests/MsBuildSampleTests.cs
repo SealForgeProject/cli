@@ -6,6 +6,7 @@ namespace SealForge.Cli.Tests;
 public class MsBuildSampleTests
 {
     private const string DummyApiKey = "FAKE-API-KEY-DO-NOT-STORE";
+    private const string FakeJobId = "44444444-4444-4444-4444-444444444444";
 
     private static string FindRepoRoot()
     {
@@ -66,8 +67,13 @@ public class MsBuildSampleTests
                 exit /b 93
                 :target_ok
                 if "%FAKE_SIGN_FAIL%"=="1" (
+                  echo Job 44444444-4444-4444-4444-444444444444: Processing
                   echo fake sign failed 1>&2
                   exit /b 23
+                )
+                if "%FAKE_SIGN_FAIL%"=="2" (
+                  echo fake pre-submit failure 1>&2
+                  exit /b 2
                 )
                 if defined FAKE_SIGN_LOG (
                   >>"%FAKE_SIGN_LOG%" echo %~2
@@ -90,8 +96,13 @@ public class MsBuildSampleTests
                 target="$2"
                 [ -f "$target" ] || exit 93
                 if [ "${FAKE_SIGN_FAIL:-0}" = "1" ]; then
+                  printf 'Job %s: Processing\n' '44444444-4444-4444-4444-444444444444'
                   printf 'fake sign failed\n' >&2
                   exit 23
+                fi
+                if [ "${FAKE_SIGN_FAIL:-0}" = "2" ]; then
+                  printf 'fake pre-submit failure\n' >&2
+                  exit 2
                 fi
                 if [ -n "${FAKE_SIGN_LOG:-}" ]; then printf '%s\n' "$target" >> "$FAKE_SIGN_LOG"; fi
                 printf 'SIGNED-MARKER' >> "$target"
@@ -108,7 +119,9 @@ public class MsBuildSampleTests
         bool enabled,
         bool designTime = false,
         bool noRestore = false,
-        string? version = null)
+        string? version = null,
+        string? beforeTargets = null,
+        IEnumerable<string>? extraArguments = null)
     {
         var project = Path.Combine(repoRoot, "samples", "msbuild", "SampleConsumer", "SampleConsumer.csproj");
         var args = new List<string>
@@ -123,6 +136,8 @@ public class MsBuildSampleTests
         if (enabled) args.Add("-p:SealForgeEnabled=true");
         if (designTime) args.Add("-p:DesignTimeBuild=true");
         if (version is not null) args.Add($"-p:Version={version}");
+        if (beforeTargets is not null) args.Add($"-p:SealForgeBeforeTargets={beforeTargets}");
+        if (extraArguments is not null) args.AddRange(extraArguments);
         return args;
     }
 
@@ -131,7 +146,8 @@ public class MsBuildSampleTests
         string? log,
         string? url = "https://sealforge.test",
         string? assignment = "11111111-1111-1111-1111-111111111111",
-        bool fail = false)
+        bool fail = false,
+        bool preSubmitFailure = false)
     {
         var env = new Dictionary<string, string?>
         {
@@ -139,7 +155,7 @@ public class MsBuildSampleTests
             ["SEALFORGE_ASSIGNMENT_ID"] = assignment,
             ["SEALFORGE_API_KEY_FILE"] = keyFile,
             ["FAKE_SIGN_LOG"] = log,
-            ["FAKE_SIGN_FAIL"] = fail ? "1" : null
+            ["FAKE_SIGN_FAIL"] = preSubmitFailure ? "2" : fail ? "1" : null
         };
         return env;
     }
@@ -204,6 +220,15 @@ public class MsBuildSampleTests
                 $"-p:BaseOutputPath={Path.Combine(successRoot, "out")}{Path.DirectorySeparatorChar}",
                 $"-p:BaseIntermediateOutputPath={Path.Combine(successRoot, "obj")}{Path.DirectorySeparatorChar}", "-v:quiet"
             };
+            var signedCopyPath = Path.Combine(Path.GetDirectoryName(statePath)!, "sealforge-signed.bin");
+            var validSignedCopy = await File.ReadAllBytesAsync(signedCopyPath);
+            await File.WriteAllTextAsync(signedCopyPath, "corrupted signed copy");
+            var corruptCopy = await RunDotnetAsync(directArgs, repoRoot, env);
+            Assert.NotEqual(0, corruptCopy.ExitCode);
+            Assert.Equal(firstState, await File.ReadAllTextAsync(statePath));
+            Assert.Single(await File.ReadAllLinesAsync(log));
+            await File.WriteAllBytesAsync(signedCopyPath, validSignedCopy);
+
             var signedBytes = await File.ReadAllBytesAsync(targetPath);
             var contextChanged = await RunDotnetAsync(
                 directArgs, repoRoot,
@@ -230,17 +255,23 @@ public class MsBuildSampleTests
             Assert.Equal(3, (await File.ReadAllLinesAsync(log)).Length);
             Assert.NotEqual(contextState, await File.ReadAllTextAsync(statePath));
 
-            // Missing signing context stops before signing or packaging.
+            // Missing signing context stops before signing, packaging, or reusing the old record.
+            // Manually supplied SealForgeContext* values do not prove the Windows profile's effective permission.
             File.Delete(packagePath);
             var missingContext = await RunDotnetAsync(
-                BuildArgs(repoRoot, successRoot, script, enabled: true, noRestore: true),
+                BuildArgs(repoRoot, successRoot, script, enabled: true, noRestore: true, extraArguments: new[]
+                {
+                    "-p:SealForgeContextUrl=https://sealforge.test",
+                    "-p:SealForgeContextAssignmentId=22222222-2222-2222-2222-222222222222"
+                }),
                 repoRoot,
                 SigningEnvironment(keyFile, log, url: null, assignment: null));
             Assert.NotEqual(0, missingContext.ExitCode);
             Assert.False(File.Exists(packagePath));
             Assert.Equal(3, (await File.ReadAllLinesAsync(log)).Length);
+            Assert.Contains("signing context", missingContext.StdOut + missingContext.StdErr, StringComparison.OrdinalIgnoreCase);
 
-            // Signing failure stops MSBuild, creates no valid success record, and never packages.
+            // Signing failure stops MSBuild, records a pending attempt with its jobId, and never packages.
             var failRoot = Path.Combine(root, "fail");
             Directory.CreateDirectory(failRoot);
             var failLog = Path.Combine(failRoot, "calls.log");
@@ -250,16 +281,64 @@ public class MsBuildSampleTests
             Assert.False(File.Exists(Path.Combine(failRoot, "pkg", "SampleConsumer.dll")));
             Assert.False(File.Exists(failLog));
             var failedState = FindSingleStateFile(failRoot);
-            Assert.StartsWith("pending|v1|", await File.ReadAllTextAsync(failedState));
+            var pendingState = await File.ReadAllTextAsync(failedState);
+            Assert.StartsWith("pending|v1|", pendingState);
+            Assert.Contains(FakeJobId, pendingState);
+            Assert.Contains(FakeJobId, failed.StdOut + failed.StdErr);
+            Assert.Contains("Check that job", failed.StdOut + failed.StdErr, StringComparison.OrdinalIgnoreCase);
 
-            // A retry from the unchanged failed output is allowed and replaces the pending state with success.
+            // An unchanged retry of a pending attempt that may have reached the server must not resend it.
             var retryEnv = SigningEnvironment(keyFile, failLog);
             var retried = await RunDotnetAsync(BuildArgs(repoRoot, failRoot, script, enabled: true, noRestore: true), repoRoot, retryEnv);
-            Assert.True(retried.ExitCode == 0, retried.StdOut + retried.StdErr);
+            Assert.NotEqual(0, retried.ExitCode);
+            Assert.False(File.Exists(Path.Combine(failRoot, "pkg", "SampleConsumer.dll")));
+            Assert.False(File.Exists(failLog));
+            Assert.Equal(pendingState, await File.ReadAllTextAsync(failedState));
+            Assert.Contains(FakeJobId, retried.StdOut + retried.StdErr);
+            Assert.Contains("do not resend", retried.StdOut + retried.StdErr, StringComparison.OrdinalIgnoreCase);
+
+            // After resolving the reported job, clearing the pending state allows a fresh job.
+            File.Delete(failedState);
+            var recovered = await RunDotnetAsync(BuildArgs(repoRoot, failRoot, script, enabled: true, noRestore: true), repoRoot, retryEnv);
+            Assert.True(recovered.ExitCode == 0, recovered.StdOut + recovered.StdErr);
             Assert.StartsWith("ok|v1|", await File.ReadAllTextAsync(failedState));
-            var retriedPackage = Path.Combine(failRoot, "pkg", "SampleConsumer.dll");
-            Assert.Contains("SIGNED-MARKER", Encoding.Latin1.GetString(await File.ReadAllBytesAsync(retriedPackage)));
+            var recoveredPackage = Path.Combine(failRoot, "pkg", "SampleConsumer.dll");
+            Assert.Contains("SIGNED-MARKER", Encoding.Latin1.GetString(await File.ReadAllBytesAsync(recoveredPackage)));
             Assert.Single(await File.ReadAllLinesAsync(failLog));
+
+            // A definite pre-submission failure leaves no pending marker, so a fixed retry can proceed.
+            var preSubmitRoot = Path.Combine(root, "presubmit");
+            Directory.CreateDirectory(preSubmitRoot);
+            var preSubmitLog = Path.Combine(preSubmitRoot, "calls.log");
+            var preSubmitFailed = await RunDotnetAsync(
+                BuildArgs(repoRoot, preSubmitRoot, script, enabled: true),
+                repoRoot,
+                SigningEnvironment(keyFile, preSubmitLog, preSubmitFailure: true));
+            Assert.NotEqual(0, preSubmitFailed.ExitCode);
+            Assert.False(File.Exists(Path.Combine(preSubmitRoot, "pkg", "SampleConsumer.dll")));
+            Assert.Empty(Directory.GetFiles(Path.Combine(preSubmitRoot, "obj"), "sealforge-sign.state", SearchOption.AllDirectories));
+            var preSubmitRetry = await RunDotnetAsync(
+                BuildArgs(repoRoot, preSubmitRoot, script, enabled: true, noRestore: true),
+                repoRoot,
+                SigningEnvironment(keyFile, preSubmitLog));
+            Assert.True(preSubmitRetry.ExitCode == 0, preSubmitRetry.StdOut + preSubmitRetry.StdErr);
+            Assert.Single(await File.ReadAllLinesAsync(preSubmitLog));
+            Assert.Contains("SIGNED-MARKER", Encoding.Latin1.GetString(
+                await File.ReadAllBytesAsync(Path.Combine(preSubmitRoot, "pkg", "SampleConsumer.dll"))));
+
+            // A wrong SealForgeBeforeTargets value cannot let an unsigned package through.
+            var typoRoot = Path.Combine(root, "typo");
+            Directory.CreateDirectory(typoRoot);
+            var typoLog = Path.Combine(typoRoot, "calls.log");
+            var typo = await RunDotnetAsync(
+                BuildArgs(repoRoot, typoRoot, script, enabled: true, beforeTargets: "Typo"),
+                repoRoot,
+                SigningEnvironment(keyFile, typoLog));
+            Assert.True(typo.ExitCode == 0, typo.StdOut + typo.StdErr);
+            var typoPackage = Path.Combine(typoRoot, "pkg", "SampleConsumer.dll");
+            Assert.True(File.Exists(typoPackage));
+            Assert.Contains("SIGNED-MARKER", Encoding.Latin1.GetString(await File.ReadAllBytesAsync(typoPackage)));
+            Assert.Single(await File.ReadAllLinesAsync(typoLog));
 
             // Disabled signing skips the target; packaging still copies the unsigned output.
             var disabledRoot = Path.Combine(root, "disabled");

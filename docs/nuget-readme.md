@@ -4,14 +4,54 @@
 
 ## Use
 
-```text
-sealforge configure
-sealforge sign "MyApp.exe" --in-place
+Signing has two phases: first-time configuration and daily signing. If `configure` fails, stop and do not run `sign`.
+
+### First-time setup
+
+Install the tool from an approved NuGet configuration. Keep an existing tool manifest, add `SealForge.Cli` with `--version 1.1.0` only when it is missing, and restore it when already registered. Use the approved NuGet configuration for both install and restore:
+
+```powershell
+$manifest = '.config/dotnet-tools.json'
+if (-not (Test-Path $manifest) -and (Test-Path 'dotnet-tools.json')) {
+    $manifest = 'dotnet-tools.json'
+}
+if (-not (Test-Path $manifest)) {
+    dotnet new tool-manifest --output .config
+}
+$registered = (Get-Content $manifest -Raw | ConvertFrom-Json).tools.PSObject.Properties.Name -contains 'SealForge.Cli'
+if ($registered) {
+    dotnet tool restore --configfile <approved-NuGet.Config>
+} else {
+    dotnet tool install SealForge.Cli --local --version 1.1.0 --configfile <approved-NuGet.Config>
+}
+if ($LASTEXITCODE -ne 0) { throw 'SealForge tool setup failed; sign was not run.' }
+dotnet tool run sealforge configure
+if ($LASTEXITCODE -ne 0) { throw 'SealForge configure failed; sign was not run.' }
 ```
 
-`sign` replaces the input file atomically only after the server returns a verified signed output. On failure the original file is preserved.
+`configure` stores the server URL and selected signing permission in `%LOCALAPPDATA%\SealForge\config.json` and keeps the API key in Windows Credential Manager. It is needed only on first use or when the account or server changes.
+
+### Daily signing
+
+Restore an already registered local tool from the approved NuGet configuration, then sign:
+
+```powershell
+dotnet tool restore --configfile <approved-NuGet.Config>
+dotnet tool run sealforge sign "MyApp.exe" --in-place
+```
 
 Use `sealforge --help` for commands and options, including timeout, correlation ID, and NUPKG inner file selection.
+
+## MSBuild
+
+Replace only the local signing command in an existing target:
+
+```xml
+<Exec Command='$(SealForgeCommand) sign "$(TargetPath)" --in-place'
+      WorkingDirectory="$(MSBuildProjectDirectory)" />
+```
+
+`SealForgeCommand` is defined in the [MSBuild targets sample](https://github.com/semihkiroglu/sealforge-cli/blob/main/samples/msbuild/Directory.Build.targets) and explained in [MSBuild integration](https://github.com/semihkiroglu/sealforge-cli/blob/main/docs/msbuild.md). The direct `Exec` form works with the Windows profile.
 
 ## Configuration
 
@@ -25,4 +65,8 @@ If none is defined on Windows, `sealforge configure` stores the server URL and a
 
 ## Security
 
-Never put the API key in command-line arguments, project files, a tool manifest, or logs. TLS validation stays enabled, redirects are disabled for credential-bearing requests, and the downloaded bytes are verified before replacement.
+Never put the API key in command-line arguments, project files, a tool manifest, or logs. TLS validation stays enabled, redirects are disabled for credential-bearing requests, and the downloaded bytes are verified before replacement. Failure before replacement preserves the input file; if confirmation output fails after a successful replacement, the command returns exit code 6 and the verified signed file remains in place.
+
+## License
+
+Licensed under the Apache License, Version 2.0.

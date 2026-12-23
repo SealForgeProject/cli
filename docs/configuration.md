@@ -5,7 +5,7 @@ Configuration has two sources and a fixed priority. There is no fallback from on
 1. Environment variables
 2. Windows user profile created by `sealforge configure`
 
-If an environment check fails, signing exits with code 2 without reading the profile. If `configure` fails, the previous profile and credential remain in place unless the error reports that rollback failed.
+If an environment check fails, signing exits with code 2 without reading the profile. If `configure` fails before the profile is saved, the previous profile and credential remain in place unless the error reports that rollback failed or that the new configuration was already saved.
 
 ## Environment variables
 
@@ -40,6 +40,8 @@ In CI, check all three values and the credential file before invoking the build.
 The profile stores only the normalized server URL and assignment ID in `%LOCALAPPDATA%\SealForge\config.json`. The API key is stored in Windows Credential Manager under the current user, bound to the normalized server address. An empty permission list, invalid input, a rejected API key, or a cancelled prompt leaves the existing profile and credential unchanged.
 
 If the profile cannot be saved, the newly written credential is rolled back to its previous value (or removed when there was none). If that rollback also fails, the command reports that the previous configuration could not be restored instead of claiming the old settings were preserved.
+
+If the profile and credential were saved but writing the confirmation message then fails to the console, the new configuration remains stored. The command reports that configuration was saved but confirmation failed; it does not claim the old settings were preserved.
 
 Changing the server URL uses the new server's credential target. The previous server's key is not sent to the new address.
 

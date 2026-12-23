@@ -3,8 +3,6 @@
   <PropertyGroup>
     <SealForgeCommand Condition="'$(SealForgeExe)' == ''">dotnet tool run sealforge</SealForgeCommand>
     <SealForgeCommand Condition="'$(SealForgeExe)' != ''">"$(SealForgeExe)"</SealForgeCommand>
-    <SealForgeContextUrl Condition="'$(SealForgeContextUrl)' == ''">$(SEALFORGE_URL)</SealForgeContextUrl>
-    <SealForgeContextAssignmentId Condition="'$(SealForgeContextAssignmentId)' == ''">$(SEALFORGE_ASSIGNMENT_ID)</SealForgeContextAssignmentId>
   </PropertyGroup>
 
   <!--
@@ -23,6 +21,17 @@
     without opening another job. A changed context on an already-signed output, a
     malformed state, or an incomplete previous attempt stops the build before
     packaging instead of re-signing blindly.
+
+    The stateful target determines the effective context only from the three
+    SEALFORGE_* environment variables that the CLI uses for environment
+    configuration. Explicit SealForgeContext* properties and the Windows user
+    profile cannot prove the CLI's effective permission here. When that context
+    cannot be determined reliably, the target fails explicitly instead of using an
+    old record. A direct Exec command using the Windows profile remains unchanged.
+
+    If a signing attempt may have reached the server, its pending state is never
+    retried automatically just because the input is unchanged. If a job ID was
+    produced, the failure reports it so the job can be checked before recovery.
   -->
   <Target Name="SealForgeValidateBeforeTarget"
           BeforeTargets="Build"
@@ -32,9 +41,33 @@
 
   <Target Name="SealForgeSignArtifact"
           BeforeTargets="$(SealForgeBeforeTargets)"
-          Condition="'$(SealForgeEnabled)' == 'true' and '$(DesignTimeBuild)' != 'true' and '$(BuildingProject)' == 'true' and '$(TargetPath)' != '' and ('$(TargetFrameworks)' == '' or '$(TargetFramework)' != '') and '$(SealForgeBeforeTargets)' != ''">
-    <Error Condition="'$(SealForgeContextUrl)' == '' or '$(SealForgeContextAssignmentId)' == ''"
-           Text="The signing context is not available. Set SEALFORGE_URL and SEALFORGE_ASSIGNMENT_ID (or SealForgeContextUrl and SealForgeContextAssignmentId) before enabling SealForgeEnabled." />
+          Condition="'$(SealForgeEnabled)' == 'true' and '$(DesignTimeBuild)' != 'true' and '$(BuildingProject)' == 'true' and '$(TargetPath)' != '' and ('$(TargetFrameworks)' == '' or '$(TargetFramework)' != '')">
+    <Error Condition="'$(SealForgeBeforeTargets)' == ''"
+           Text="SealForgeEnabled is true but SealForgeBeforeTargets is not set. Point it at the existing packaging target that must run after signing." />
+
+    <PropertyGroup>
+      <_SealForgeEnvUrl>$([System.Environment]::GetEnvironmentVariable('SEALFORGE_URL'))</_SealForgeEnvUrl>
+      <_SealForgeEnvAssignment>$([System.Environment]::GetEnvironmentVariable('SEALFORGE_ASSIGNMENT_ID'))</_SealForgeEnvAssignment>
+      <_SealForgeEnvKeyFile>$([System.Environment]::GetEnvironmentVariable('SEALFORGE_API_KEY_FILE'))</_SealForgeEnvKeyFile>
+      <_SealForgeUrlShapeOk>$([System.Text.RegularExpressions.Regex]::IsMatch('$(_SealForgeEnvUrl)', '(?i)^https://([A-Za-z0-9._-]+|\[[0-9A-Fa-f:.]+\])(:[0-9]{1,4})?(/[A-Za-z0-9._~%!()*+,;=:@/-]*)?$'))</_SealForgeUrlShapeOk>
+      <_SealForgeAssignmentShapeOk>$([System.Text.RegularExpressions.Regex]::IsMatch('$(_SealForgeEnvAssignment)', '^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$'))</_SealForgeAssignmentShapeOk>
+      <_SealForgeUrlScheme Condition="'$(_SealForgeUrlShapeOk)' == 'true'">$([System.Uri]::new('$(_SealForgeEnvUrl)').Scheme.ToLowerInvariant())</_SealForgeUrlScheme>
+      <_SealForgeUrlAuthority Condition="'$(_SealForgeUrlShapeOk)' == 'true'">$([System.Uri]::new('$(_SealForgeEnvUrl)').Authority)</_SealForgeUrlAuthority>
+      <_SealForgeUrlPath Condition="'$(_SealForgeUrlShapeOk)' == 'true'">$([System.Uri]::new('$(_SealForgeEnvUrl)').AbsolutePath)</_SealForgeUrlPath>
+      <_SealForgeUrlUserInfo Condition="'$(_SealForgeUrlShapeOk)' == 'true'">$([System.Uri]::new('$(_SealForgeEnvUrl)').UserInfo)</_SealForgeUrlUserInfo>
+      <_SealForgeUrlQuery Condition="'$(_SealForgeUrlShapeOk)' == 'true'">$([System.Uri]::new('$(_SealForgeEnvUrl)').Query)</_SealForgeUrlQuery>
+      <_SealForgeUrlFragment Condition="'$(_SealForgeUrlShapeOk)' == 'true'">$([System.Uri]::new('$(_SealForgeEnvUrl)').Fragment)</_SealForgeUrlFragment>
+      <_SealForgeUrlTrimmedPath Condition="'$(_SealForgeUrlPath)' != ''">$([System.Text.RegularExpressions.Regex]::Replace('$(_SealForgeUrlPath)', '/+$', ''))</_SealForgeUrlTrimmedPath>
+      <_SealForgeUrlEndsWithApi Condition="'$(_SealForgeUrlTrimmedPath)' != ''">$([System.Text.RegularExpressions.Regex]::IsMatch('$(_SealForgeUrlTrimmedPath)', '(?i)/api/v1$'))</_SealForgeUrlEndsWithApi>
+      <_SealForgeUrlNormalizedPath Condition="'$(_SealForgeUrlTrimmedPath)' == ''">/</_SealForgeUrlNormalizedPath>
+      <_SealForgeUrlNormalizedPath Condition="'$(_SealForgeUrlTrimmedPath)' != ''">$(_SealForgeUrlTrimmedPath)/</_SealForgeUrlNormalizedPath>
+      <_SealForgeNormalizedUrl Condition="'$(_SealForgeUrlShapeOk)' == 'true'">$(_SealForgeUrlScheme)://$(_SealForgeUrlAuthority)$(_SealForgeUrlNormalizedPath)</_SealForgeNormalizedUrl>
+      <_SealForgeAssignmentId Condition="'$(_SealForgeAssignmentShapeOk)' == 'true'">$([System.Guid]::Parse('$(_SealForgeEnvAssignment)').ToString('D'))</_SealForgeAssignmentId>
+      <_SealForgeContextValid Condition="'$(_SealForgeEnvUrl)' != '' and '$(_SealForgeEnvAssignment)' != '' and '$(_SealForgeEnvKeyFile)' != '' and '$(_SealForgeUrlShapeOk)' == 'true' and '$(_SealForgeAssignmentShapeOk)' == 'true' and '$(_SealForgeAssignmentId)' != '00000000-0000-0000-0000-000000000000' and '$(_SealForgeUrlEndsWithApi)' != 'true' and '$(_SealForgeUrlUserInfo)' == '' and '$(_SealForgeUrlQuery)' == '' and '$(_SealForgeUrlFragment)' == ''">true</_SealForgeContextValid>
+    </PropertyGroup>
+
+    <Error Condition="'$(_SealForgeContextValid)' != 'true'"
+           Text="The signing context cannot be determined reliably for the stateful MSBuild target. Set the SEALFORGE_URL, SEALFORGE_ASSIGNMENT_ID, and SEALFORGE_API_KEY_FILE environment variables used by the CLI before enabling SealForgeEnabled. Explicit SealForgeContext* properties and the Windows user profile cannot be verified here; use a direct Exec signing command with the Windows profile instead." />
 
     <MakeDir Directories="$(IntermediateOutputPath)" />
     <PropertyGroup>
@@ -43,8 +76,8 @@
       <_SealForgeSignedCopy>$(IntermediateOutputPath)sealforge-signed.bin</_SealForgeSignedCopy>
     </PropertyGroup>
 
-    <!-- Context file stores the server URL and assignment ID only; API keys are never written. -->
-    <WriteLinesToFile File="$(_SealForgeContextFile)" Lines="sealforge-context-v1;$(SealForgeContextUrl);$(SealForgeContextAssignmentId)" Overwrite="true" />
+    <!-- Context file stores the normalized server URL and assignment ID only; API keys are never written. -->
+    <WriteLinesToFile File="$(_SealForgeContextFile)" Lines="sealforge-context-v1;$(_SealForgeNormalizedUrl);$(_SealForgeAssignmentId)" Overwrite="true" />
     <GetFileHash Files="$(_SealForgeContextFile)" Algorithm="SHA256">
       <Output TaskParameter="Hash" PropertyName="_SealForgeContextHash" />
     </GetFileHash>
@@ -56,37 +89,45 @@
       <_SealForgeStateExists Condition="Exists('$(_SealForgeStateFile)')">true</_SealForgeStateExists>
       <_SealForgeStateRaw Condition="'$(_SealForgeStateExists)' == 'true'">$([System.IO.File]::ReadAllText('$(_SealForgeStateFile)'))</_SealForgeStateRaw>
       <_SealForgeStateOk Condition="'$(_SealForgeStateExists)' == 'true' and $([System.Text.RegularExpressions.Regex]::IsMatch('$(_SealForgeStateRaw)', '^ok\|v1\|[0-9A-Fa-f]{64}\|[0-9A-Fa-f]{64}\|[0-9A-Fa-f]{64}\s*$'))">true</_SealForgeStateOk>
-      <_SealForgeStatePending Condition="'$(_SealForgeStateExists)' == 'true' and $([System.Text.RegularExpressions.Regex]::IsMatch('$(_SealForgeStateRaw)', '^pending\|v1\|[0-9A-Fa-f]{64}\|[0-9A-Fa-f]{64}\s*$'))">true</_SealForgeStatePending>
+      <_SealForgeStatePending Condition="'$(_SealForgeStateExists)' == 'true' and $([System.Text.RegularExpressions.Regex]::IsMatch('$(_SealForgeStateRaw)', '^pending\|v1\|[0-9A-Fa-f]{64}\|[0-9A-Fa-f]{64}(?:\|[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12})?\s*$'))">true</_SealForgeStatePending>
       <_SealForgeStateOkContext Condition="'$(_SealForgeStateOk)' == 'true'">$([System.Text.RegularExpressions.Regex]::Match('$(_SealForgeStateRaw)', '^ok\|v1\|([0-9A-Fa-f]{64})\|[0-9A-Fa-f]{64}\|[0-9A-Fa-f]{64}\s*$').Groups[1].Value)</_SealForgeStateOkContext>
       <_SealForgeStateOkInput Condition="'$(_SealForgeStateOk)' == 'true'">$([System.Text.RegularExpressions.Regex]::Match('$(_SealForgeStateRaw)', '^ok\|v1\|[0-9A-Fa-f]{64}\|([0-9A-Fa-f]{64})\|[0-9A-Fa-f]{64}\s*$').Groups[1].Value)</_SealForgeStateOkInput>
       <_SealForgeStateOkOutput Condition="'$(_SealForgeStateOk)' == 'true'">$([System.Text.RegularExpressions.Regex]::Match('$(_SealForgeStateRaw)', '^ok\|v1\|[0-9A-Fa-f]{64}\|[0-9A-Fa-f]{64}\|([0-9A-Fa-f]{64})\s*$').Groups[1].Value)</_SealForgeStateOkOutput>
-      <_SealForgeStatePendingInput Condition="'$(_SealForgeStatePending)' == 'true'">$([System.Text.RegularExpressions.Regex]::Match('$(_SealForgeStateRaw)', '^pending\|v1\|[0-9A-Fa-f]{64}\|([0-9A-Fa-f]{64})\s*$').Groups[1].Value)</_SealForgeStatePendingInput>
+      <_SealForgeStatePendingJob Condition="'$(_SealForgeStatePending)' == 'true'">$([System.Text.RegularExpressions.Regex]::Match('$(_SealForgeStateRaw)', '^pending\|v1\|[0-9A-Fa-f]{64}\|[0-9A-Fa-f]{64}\|([0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12})\s*$').Groups[1].Value)</_SealForgeStatePendingJob>
     </PropertyGroup>
 
     <Error Condition="'$(_SealForgeStateExists)' == 'true' and '$(_SealForgeStateOk)' != 'true' and '$(_SealForgeStatePending)' != 'true'"
            Text="SealForge signing state is malformed. Clean the project outputs or rebuild before continuing." />
+    <Error Condition="'$(_SealForgeStatePending)' == 'true' and '$(_SealForgeStatePendingJob)' != ''"
+           Text="A previous SealForge signing attempt is incomplete and may have reached the server (job $(_SealForgeStatePendingJob)). Check that job on the server before retrying; do not resend the unchanged input automatically. After the job is resolved, clean the project outputs or delete $(_SealForgeStateFile) and rebuild to start a new job." />
+    <Error Condition="'$(_SealForgeStatePending)' == 'true' and '$(_SealForgeStatePendingJob)' == ''"
+           Text="A previous SealForge signing attempt is incomplete and may have reached the server. Do not resend the unchanged input automatically. Check the server job logs or the previous SealForge output for the jobId, then clean the project outputs or delete $(_SealForgeStateFile) and rebuild to start a new job." />
     <Error Condition="'$(_SealForgeStateOk)' == 'true' and '$(_SealForgeStateOkContext)' != '$(_SealForgeContextHash)' and '$(_SealForgeStateOkOutput)' == '$(_SealForgeCurrentHash)'"
            Text="The output is already signed with a different signing context. Clean or rebuild the project before changing the server URL or signing permission." />
-    <Error Condition="'$(_SealForgeStatePending)' == 'true' and '$(_SealForgeStatePendingInput)' != '$(_SealForgeCurrentHash)'"
-           Text="A previous SealForge signing attempt is incomplete and the output changed. Clean or rebuild the project before signing again." />
 
     <PropertyGroup>
       <_SealForgeRestoreSigned Condition="'$(_SealForgeStateOk)' == 'true' and '$(_SealForgeStateOkContext)' == '$(_SealForgeContextHash)' and '$(_SealForgeStateOkInput)' == '$(_SealForgeCurrentHash)' and '$(_SealForgeStateOkOutput)' != '$(_SealForgeCurrentHash)'">true</_SealForgeRestoreSigned>
       <_SealForgeAlreadySigned Condition="'$(_SealForgeStateOk)' == 'true' and '$(_SealForgeStateOkContext)' == '$(_SealForgeContextHash)' and '$(_SealForgeStateOkOutput)' == '$(_SealForgeCurrentHash)'">true</_SealForgeAlreadySigned>
+      <_SealForgeNeedsSignedCopy Condition="'$(_SealForgeRestoreSigned)' == 'true' or '$(_SealForgeAlreadySigned)' == 'true'">true</_SealForgeNeedsSignedCopy>
     </PropertyGroup>
 
-    <Error Condition="'$(_SealForgeRestoreSigned)' == 'true' and !Exists('$(_SealForgeSignedCopy)')"
+    <Error Condition="'$(_SealForgeNeedsSignedCopy)' == 'true' and !Exists('$(_SealForgeSignedCopy)')"
            Text="The recorded signed output copy is missing. Clean or rebuild the project before packaging." />
-    <GetFileHash Condition="'$(_SealForgeRestoreSigned)' == 'true' and Exists('$(_SealForgeSignedCopy)')" Files="$(_SealForgeSignedCopy)" Algorithm="SHA256">
+    <GetFileHash Condition="'$(_SealForgeNeedsSignedCopy)' == 'true' and Exists('$(_SealForgeSignedCopy)')" Files="$(_SealForgeSignedCopy)" Algorithm="SHA256">
       <Output TaskParameter="Hash" PropertyName="_SealForgeStoredHash" />
     </GetFileHash>
-    <Error Condition="'$(_SealForgeRestoreSigned)' == 'true' and '$(_SealForgeStoredHash)' != '$(_SealForgeStateOkOutput)'"
+    <Error Condition="'$(_SealForgeNeedsSignedCopy)' == 'true' and '$(_SealForgeStoredHash)' != '$(_SealForgeStateOkOutput)'"
            Text="The recorded signed output copy does not match the signing state. Clean or rebuild the project before packaging." />
     <Copy Condition="'$(_SealForgeRestoreSigned)' == 'true' and '$(_SealForgeStoredHash)' == '$(_SealForgeStateOkOutput)'"
           SourceFiles="$(_SealForgeSignedCopy)"
           DestinationFiles="$(TargetPath)" />
+    <GetFileHash Condition="'$(_SealForgeRestoreSigned)' == 'true' and '$(_SealForgeStoredHash)' == '$(_SealForgeStateOkOutput)'" Files="$(TargetPath)" Algorithm="SHA256">
+      <Output TaskParameter="Hash" PropertyName="_SealForgeRestoredHash" />
+    </GetFileHash>
+    <Error Condition="'$(_SealForgeRestoreSigned)' == 'true' and '$(_SealForgeStoredHash)' == '$(_SealForgeStateOkOutput)' and '$(_SealForgeRestoredHash)' != '$(_SealForgeStateOkOutput)'"
+           Text="The restored signed output did not match the signing state. Clean or rebuild the project before packaging." />
     <PropertyGroup>
-      <_SealForgeAlreadySigned Condition="'$(_SealForgeRestoreSigned)' == 'true' and '$(_SealForgeStoredHash)' == '$(_SealForgeStateOkOutput)'">true</_SealForgeAlreadySigned>
+      <_SealForgeAlreadySigned Condition="'$(_SealForgeRestoreSigned)' == 'true' and '$(_SealForgeStoredHash)' == '$(_SealForgeStateOkOutput)' and '$(_SealForgeRestoredHash)' == '$(_SealForgeStateOkOutput)'">true</_SealForgeAlreadySigned>
     </PropertyGroup>
 
     <WriteLinesToFile Condition="'$(_SealForgeAlreadySigned)' != 'true'"
@@ -95,7 +136,33 @@
                       Overwrite="true" />
     <Exec Condition="'$(_SealForgeAlreadySigned)' != 'true'"
           Command='$(SealForgeCommand) sign "$(TargetPath)" --in-place'
-          WorkingDirectory="$(MSBuildProjectDirectory)" />
+          WorkingDirectory="$(MSBuildProjectDirectory)"
+          IgnoreExitCode="true"
+          ConsoleToMsBuild="true">
+      <Output TaskParameter="ExitCode" PropertyName="_SealForgeExitCode" />
+      <Output TaskParameter="ConsoleOutput" ItemName="_SealForgeSignOutput" />
+    </Exec>
+    <PropertyGroup>
+      <_SealForgeExitCode Condition="'$(_SealForgeExitCode)' == ''">0</_SealForgeExitCode>
+      <_SealForgeSignOutputText>@(_SealForgeSignOutput)</_SealForgeSignOutputText>
+      <_SealForgeAcceptedJobId Condition="'$(_SealForgeSignOutputText)' != ''">$([System.Text.RegularExpressions.Regex]::Match('$(_SealForgeSignOutputText)', 'Job ([0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}):').Groups[1].Value)</_SealForgeAcceptedJobId>
+      <_SealForgePreSendFailure Condition="'$(_SealForgeExitCode)' == '2'">true</_SealForgePreSendFailure>
+      <_SealForgePendingStateLine Condition="'$(_SealForgeExitCode)' != '0' and '$(_SealForgeAcceptedJobId)' != ''">pending|v1|$(_SealForgeContextHash)|$(_SealForgeCurrentHash)|$(_SealForgeAcceptedJobId)</_SealForgePendingStateLine>
+      <_SealForgePendingStateLine Condition="'$(_SealForgeExitCode)' != '0' and '$(_SealForgeAcceptedJobId)' == ''">pending|v1|$(_SealForgeContextHash)|$(_SealForgeCurrentHash)</_SealForgePendingStateLine>
+    </PropertyGroup>
+    <WriteLinesToFile Condition="'$(_SealForgeExitCode)' != '0' and '$(_SealForgePreSendFailure)' != 'true'"
+                      File="$(_SealForgeStateFile)"
+                      Lines="$(_SealForgePendingStateLine)"
+                      Overwrite="true" />
+    <Delete Condition="'$(_SealForgeExitCode)' != '0' and '$(_SealForgePreSendFailure)' == 'true'"
+            Files="$(_SealForgeStateFile)" />
+    <Error Condition="'$(_SealForgeExitCode)' == '2'"
+           Text="SealForge signing failed before submission (exit code 2). No job was submitted; fix the error and retry." />
+    <Error Condition="'$(_SealForgeExitCode)' != '0' and '$(_SealForgePreSendFailure)' != 'true' and '$(_SealForgeAcceptedJobId)' != ''"
+           Text="SealForge signing failed after the request may have reached the server (job $(_SealForgeAcceptedJobId)). Check that job on the server before retrying; do not submit the same input again blindly. After the job is resolved, clean the project outputs or delete $(_SealForgeStateFile) and rebuild to start a new job." />
+    <Error Condition="'$(_SealForgeExitCode)' != '0' and '$(_SealForgePreSendFailure)' != 'true' and '$(_SealForgeAcceptedJobId)' == ''"
+           Text="SealForge signing failed and the request may have reached the server (exit code $(_SealForgeExitCode)). Check the server job logs or the previous SealForge output for the jobId before retrying; do not submit the same input again blindly. After checking, clean the project outputs or delete $(_SealForgeStateFile) and rebuild to start a new job." />
+
     <GetFileHash Condition="'$(_SealForgeAlreadySigned)' != 'true'" Files="$(TargetPath)" Algorithm="SHA256">
       <Output TaskParameter="Hash" PropertyName="_SealForgeOutputHash" />
     </GetFileHash>

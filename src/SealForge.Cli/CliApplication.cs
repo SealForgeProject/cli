@@ -312,7 +312,17 @@ Verification:
         }
 
         var selectedName = string.IsNullOrWhiteSpace(selected.Name) ? selected.AssignmentId.ToString("D") : selected.Name;
-        _services.Console.Out.WriteLine($"Configuration saved for {connection.BaseUri.AbsoluteUri} ({selectedName}, assignment {selected.AssignmentId:D}).");
+        try
+        {
+            _services.Console.Out.WriteLine($"Configuration saved for {connection.BaseUri.AbsoluteUri} ({selectedName}, assignment {selected.AssignmentId:D}).");
+        }
+        catch (Exception ex)
+        {
+            throw new CliConfigurationException(
+                "Configuration was saved, but writing the confirmation failed.",
+                ex,
+                existingConfigurationPreserved: false);
+        }
         return 0;
     }
 
@@ -400,7 +410,7 @@ Verification:
             {
                 _services.Console.Out.WriteLine($"Signed \"{fullPath}\" (job {result.JobId:D}).");
             }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ObjectDisposedException)
+            catch (Exception ex)
             {
                 throw new CliLocalFileException("The signed output replaced the original file, but writing the success message failed.", ex);
             }

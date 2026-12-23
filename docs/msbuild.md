@@ -20,6 +20,8 @@ Keep the consumer target's name, order, conditions, `BeforeTargets`/`AfterTarget
       WorkingDirectory="$(MSBuildProjectDirectory)" />
 ```
 
+This direct `Exec` form continues to work with the CLI's Windows user profile as well as with the `SEALFORGE_*` environment variables. It does not require the stateful sample target or its cache.
+
 Alternatively, let the shared sample target run before an existing packaging target by setting `SealForgeBeforeTargets` to that target's name and enabling signing:
 
 ```xml
@@ -29,7 +31,9 @@ Alternatively, let the shared sample target run before an existing packaging tar
 </PropertyGroup>
 ```
 
-`SealForgePackageArtifact` in [SampleConsumer](../samples/msbuild/SampleConsumer/SampleConsumer.csproj) is only the sample consumer's packaging target; it is not present in consumer projects. The shared targets file does not depend on that target name.
+When signing is enabled, a packaging target must have an explicit dependency on the signing step. [SampleConsumer](../samples/msbuild/SampleConsumer/SampleConsumer.csproj) does this with `DependsOnTargets="SealForgeSignArtifact"`, so a wrong `SealForgeBeforeTargets` value such as `Typo` cannot let an unsigned package through. Packaging does not copy the artifact until signing completes and the signed output and recorded signed copy have been verified. When signing is disabled, at design time, or in the outer build of a multi-target project, the signing and packaging conditions keep their existing behavior.
+
+`SealForgePackageArtifact` in [SampleConsumer](../samples/msbuild/SampleConsumer/SampleConsumer.csproj) is only the sample consumer's packaging target; it is not present in consumer projects. The shared targets file does not depend on that target name or force the sample's cache onto a consumer that replaces its own `Exec` command.
 
 ## Signing state and verification
 
@@ -37,18 +41,19 @@ When enabled, the sample target records:
 
 - a hash of the unsigned input
 - a hash of the signed output produced by the signer
-- a hash of the effective signing context: server URL and assignment ID
+- a hash of the effective signing context: normalized server URL and assignment ID
 - a copy of the signed output in the intermediate directory
 
 The API key is never written to state or context files. Signing state is keyed to the project intermediate directory and is checked by content hash, not timestamps.
 
+The stateful sample target determines the signing context only from the same three environment variables used by the CLI: `SEALFORGE_URL`, `SEALFORGE_ASSIGNMENT_ID`, and `SEALFORGE_API_KEY_FILE`. All three must be set, and the URL and assignment ID must be valid. Manually supplied `SealForgeContextUrl` or `SealForgeContextAssignmentId` properties do not prove the Windows profile's effective permission ID, so they are not used. If the context cannot be determined reliably, the target fails explicitly without using an old record; it does not fall back to the Windows profile. Use the direct `Exec` form above when signing through the Windows profile.
+
 Behavior:
 
-- An unchanged input/context restores the recorded signed output without opening another job.
+- An unchanged input and verified context restore the recorded signed output without opening another job. The stored signed copy is hashed and must match the recorded output before it is copied or reused.
 - A changed input signs the new clean build output.
 - A changed context with a clean unsigned input signs it under the new context; a context change encountered while the output itself is still the previously signed bytes stops the build instead of blindly re-signing.
-- A malformed state, a missing or corrupt signed copy, or an incomplete previous attempt stops the build before packaging.
-- A signing failure leaves a pending state, not a success record, and MSBuild does not run the packaging target. A retry from the unchanged failed output is allowed.
+- A malformed state, a missing or corrupt signed copy, or a pending previous attempt stops the build before packaging.
+- A definite pre-submission failure (CLI exit code 2) removes the pending marker and allows a retry after fixing the error.
+- If a previous signing call may have reached the server, its pending state is never retried automatically just because the input is unchanged. The build reports any known `jobId` and tells you to check that job on the server before retrying. After resolving that job, clean the project outputs or delete `sealforge-sign.state` and rebuild to start a new job. Do not resubmit the unchanged input blindly.
 - `SealForgeEnabled` is opt-in. Design-time builds and outer multi-target builds skip the sample target and packaging hook.
-
-The signing context is read from `SEALFORGE_URL` and `SEALFORGE_ASSIGNMENT_ID`, or from explicit `SealForgeContextUrl` and `SealForgeContextAssignmentId` properties. If the context cannot be determined, enable signing only after setting it; the target fails explicitly rather than packaging an unverified output.
