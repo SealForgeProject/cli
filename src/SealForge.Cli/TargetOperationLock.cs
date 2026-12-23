@@ -4,8 +4,9 @@ using System.Text;
 namespace SealForge.Cli;
 
 /// <summary>
-/// Prevents concurrent CLI processes from signing and replacing the same target path.
-/// Uses an in-process set plus a named OS mutex keyed by a hash of the canonical path.
+/// Holds an OS file lock keyed by the canonical target path for the whole asynchronous
+/// signing operation. File handles are not thread-affine and are released by the OS if
+/// the process exits, so a crashed process does not leave the target permanently locked.
 /// </summary>
 internal sealed class TargetOperationLock : IDisposable
 {
@@ -13,13 +14,13 @@ internal sealed class TargetOperationLock : IDisposable
     private static readonly HashSet<string> InProcess = new(StringComparer.Ordinal);
 
     private readonly string _key;
-    private readonly Mutex _mutex;
+    private readonly FileStream _lockStream;
     private bool _disposed;
 
-    private TargetOperationLock(string key, Mutex mutex)
+    private TargetOperationLock(string key, FileStream lockStream)
     {
         _key = key;
-        _mutex = mutex;
+        _lockStream = lockStream;
     }
 
     public static TargetOperationLock Acquire(string canonicalPath)
@@ -29,44 +30,48 @@ internal sealed class TargetOperationLock : IDisposable
         lock (Gate)
         {
             if (!InProcess.Add(key))
-                throw new IOException("Another signing operation is already using this file.");
+                throw new TargetLockBusyException("Another signing operation is already using this file.");
         }
 
-        Mutex? mutex = null;
-        var acquired = false;
+        FileStream stream;
         try
         {
-            mutex = new Mutex(false, "SealForgeCli_" + key);
+            var lockDirectory = Path.Combine(Path.GetTempPath(), "sealforge-cli-locks");
+            Directory.CreateDirectory(lockDirectory);
+            var lockPath = Path.Combine(lockDirectory, key + ".lock");
             try
             {
-                acquired = mutex.WaitOne(0);
+                stream = new FileStream(lockPath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None, bufferSize: 1, FileOptions.None);
             }
-            catch (AbandonedMutexException)
+            catch (IOException ex)
             {
-                acquired = true;
+                throw new TargetLockBusyException("Another signing operation is already using this file.", ex);
             }
-            if (!acquired)
-                throw new IOException("Another signing operation is already using this file.");
-            return new TargetOperationLock(key, mutex);
         }
         catch
         {
-            if (acquired)
-            {
-                try { mutex!.ReleaseMutex(); } catch { }
-            }
-            mutex?.Dispose();
             lock (Gate) { InProcess.Remove(key); }
             throw;
         }
+        return new TargetOperationLock(key, stream);
     }
 
     public void Dispose()
     {
         if (_disposed) return;
         _disposed = true;
-        try { _mutex.ReleaseMutex(); } catch { }
-        _mutex.Dispose();
-        lock (Gate) { InProcess.Remove(_key); }
+        try
+        {
+            _lockStream.Dispose();
+        }
+        finally
+        {
+            lock (Gate) { InProcess.Remove(_key); }
+        }
     }
+}
+
+internal sealed class TargetLockBusyException : IOException
+{
+    public TargetLockBusyException(string message, Exception? inner = null) : base(message, inner) { }
 }

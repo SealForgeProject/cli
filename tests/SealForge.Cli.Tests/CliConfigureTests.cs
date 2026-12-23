@@ -177,6 +177,24 @@ public class CliConfigureTests
             Assert.DoesNotContain("replacement-key", sameServer.Console.ErrorWriter.ToString());
         }
 
+        // Rollback failure must not claim the old configuration was preserved.
+        using (var failedRollback = new CliTestContext((_, _) => CliTestContext.PermissionsResponse()))
+        {
+            failedRollback.Env.IsWindows = true;
+            failedRollback.SaveProfile(key: "old-key");
+            var oldBytes = File.ReadAllBytes(failedRollback.ProfilePath);
+            failedRollback.CountingProfile.SaveFailure = new IOException("disk full");
+            failedRollback.Credentials.WriteFailure = (_, key) =>
+                key == "old-key" ? new IOException("credential store unavailable") : null;
+            EnqueueConfigure(failedRollback.Console, key: "replacement-key");
+            var exit = await failedRollback.App.RunAsync(new[] { "configure" });
+            Assert.Equal(2, exit);
+            Assert.Equal(oldBytes, File.ReadAllBytes(failedRollback.ProfilePath));
+            Assert.Equal("replacement-key", failedRollback.Credentials.Keys["https://sealforge.test/"]);
+            Assert.DoesNotContain("preserved", failedRollback.Console.ErrorWriter.ToString(), StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain("replacement-key", failedRollback.Console.ErrorWriter.ToString());
+        }
+
         // New server URL: newly written credential must be removed, old server credential untouched.
         using (var newServer = new CliTestContext((_, _) => CliTestContext.PermissionsResponse()))
         {

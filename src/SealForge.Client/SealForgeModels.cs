@@ -48,7 +48,8 @@ public sealed class SealForgeException : Exception
         string? errorCode = null,
         CancelConfirmation cancelConfirmation = CancelConfirmation.NotAttempted,
         bool submissionOutcomeUnknown = false,
-        Exception? innerException = null)
+        Exception? innerException = null,
+        TimeSpan? retryAfter = null)
         : base(safeMessage, innerException)
     {
         Kind = kind;
@@ -59,6 +60,7 @@ public sealed class SealForgeException : Exception
         ErrorCode = errorCode;
         CancelConfirmation = cancelConfirmation;
         SubmissionOutcomeUnknown = submissionOutcomeUnknown;
+        RetryAfter = retryAfter;
     }
 
     public SealForgeFailureKind Kind { get; }
@@ -69,6 +71,7 @@ public sealed class SealForgeException : Exception
     public string? ErrorCode { get; }
     public CancelConfirmation CancelConfirmation { get; }
     public bool SubmissionOutcomeUnknown { get; }
+    public TimeSpan? RetryAfter { get; }
 }
 
 public sealed record SigningPermission(

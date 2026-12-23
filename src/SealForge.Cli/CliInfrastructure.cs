@@ -88,7 +88,13 @@ public sealed class CliUsageException : Exception
 
 public sealed class CliConfigurationException : Exception
 {
-    public CliConfigurationException(string message, Exception? inner = null) : base(message, inner) { }
+    public CliConfigurationException(string message, Exception? inner = null, bool existingConfigurationPreserved = true)
+        : base(message, inner)
+    {
+        ExistingConfigurationPreserved = existingConfigurationPreserved;
+    }
+
+    public bool ExistingConfigurationPreserved { get; }
 }
 
 public sealed class CliUserCancelledException : Exception

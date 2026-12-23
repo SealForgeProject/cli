@@ -3,26 +3,113 @@
   <PropertyGroup>
     <SealForgeCommand Condition="'$(SealForgeExe)' == ''">dotnet tool run sealforge</SealForgeCommand>
     <SealForgeCommand Condition="'$(SealForgeExe)' != ''">"$(SealForgeExe)"</SealForgeCommand>
+    <SealForgeContextUrl Condition="'$(SealForgeContextUrl)' == ''">$(SEALFORGE_URL)</SealForgeContextUrl>
+    <SealForgeContextAssignmentId Condition="'$(SealForgeContextAssignmentId)' == ''">$(SEALFORGE_ASSIGNMENT_ID)</SealForgeContextAssignmentId>
   </PropertyGroup>
 
   <!--
-    Sign the built output once before the packaging step reads it.
-    When applying this to an existing project, preserve the existing target name,
-    order, conditions, BeforeTargets/AfterTargets, dependencies and file selection;
-    replace only the local signing command with the call below.
+    Create a signing target in front of the consumer's existing packaging target.
+    Set SealForgeBeforeTargets to that existing target's name; keep its name, order,
+    conditions, BeforeTargets/AfterTargets, dependencies and inputs unchanged.
+    In a consumer that already invokes a local signing command inside that target,
+    replace only its Exec command with the SealForgeCommand call carrying the
+    in-place option shown on the Exec below.
+    The sample target SealForgePackageArtifact lives in SampleConsumer only and is
+    not provided by this file to consumer projects.
 
-    This hooks one explicit packaging target in this sample instead of wiring every
-    Build and Publish phase. The stamp prevents a second submission for an unchanged
-    output on repeated incremental builds. A failed Exec stops the build and the
-    packaging target does not run.
+    Signing state records hashes of the unsigned input, signed output and signing
+    context (server URL and assignment ID), never the API key. A signed copy is kept
+    in the intermediate directory so an unchanged incremental build restores it
+    without opening another job. A changed context on an already-signed output, a
+    malformed state, or an incomplete previous attempt stops the build before
+    packaging instead of re-signing blindly.
   -->
+  <Target Name="SealForgeValidateBeforeTarget"
+          BeforeTargets="Build"
+          Condition="'$(SealForgeEnabled)' == 'true' and '$(DesignTimeBuild)' != 'true' and '$(BuildingProject)' == 'true' and ('$(TargetFrameworks)' == '' or '$(TargetFramework)' != '') and '$(SealForgeBeforeTargets)' == ''">
+    <Error Text="SealForgeEnabled is true but SealForgeBeforeTargets is not set. Point it at the existing packaging target that must run after signing." />
+  </Target>
+
   <Target Name="SealForgeSignArtifact"
-          BeforeTargets="SealForgePackageArtifact"
-          Inputs="$(TargetPath)"
-          Outputs="$(IntermediateOutputPath)sealforge-sign.stamp"
-          Condition="'$(SealForgeEnabled)' == 'true' and '$(DesignTimeBuild)' != 'true' and '$(BuildingProject)' == 'true' and '$(TargetPath)' != '' and ('$(TargetFrameworks)' == '' or '$(TargetFramework)' != '')">
-    <Exec Command='$(SealForgeCommand) sign "$(TargetPath)" --in-place'
+          BeforeTargets="$(SealForgeBeforeTargets)"
+          Condition="'$(SealForgeEnabled)' == 'true' and '$(DesignTimeBuild)' != 'true' and '$(BuildingProject)' == 'true' and '$(TargetPath)' != '' and ('$(TargetFrameworks)' == '' or '$(TargetFramework)' != '') and '$(SealForgeBeforeTargets)' != ''">
+    <Error Condition="'$(SealForgeContextUrl)' == '' or '$(SealForgeContextAssignmentId)' == ''"
+           Text="The signing context is not available. Set SEALFORGE_URL and SEALFORGE_ASSIGNMENT_ID (or SealForgeContextUrl and SealForgeContextAssignmentId) before enabling SealForgeEnabled." />
+
+    <MakeDir Directories="$(IntermediateOutputPath)" />
+    <PropertyGroup>
+      <_SealForgeStateFile>$(IntermediateOutputPath)sealforge-sign.state</_SealForgeStateFile>
+      <_SealForgeContextFile>$(IntermediateOutputPath)sealforge-sign.context</_SealForgeContextFile>
+      <_SealForgeSignedCopy>$(IntermediateOutputPath)sealforge-signed.bin</_SealForgeSignedCopy>
+    </PropertyGroup>
+
+    <!-- Context file stores the server URL and assignment ID only; API keys are never written. -->
+    <WriteLinesToFile File="$(_SealForgeContextFile)" Lines="sealforge-context-v1;$(SealForgeContextUrl);$(SealForgeContextAssignmentId)" Overwrite="true" />
+    <GetFileHash Files="$(_SealForgeContextFile)" Algorithm="SHA256">
+      <Output TaskParameter="Hash" PropertyName="_SealForgeContextHash" />
+    </GetFileHash>
+    <GetFileHash Files="$(TargetPath)" Algorithm="SHA256">
+      <Output TaskParameter="Hash" PropertyName="_SealForgeCurrentHash" />
+    </GetFileHash>
+
+    <PropertyGroup>
+      <_SealForgeStateExists Condition="Exists('$(_SealForgeStateFile)')">true</_SealForgeStateExists>
+      <_SealForgeStateRaw Condition="'$(_SealForgeStateExists)' == 'true'">$([System.IO.File]::ReadAllText('$(_SealForgeStateFile)'))</_SealForgeStateRaw>
+      <_SealForgeStateOk Condition="'$(_SealForgeStateExists)' == 'true' and $([System.Text.RegularExpressions.Regex]::IsMatch('$(_SealForgeStateRaw)', '^ok\|v1\|[0-9A-Fa-f]{64}\|[0-9A-Fa-f]{64}\|[0-9A-Fa-f]{64}\s*$'))">true</_SealForgeStateOk>
+      <_SealForgeStatePending Condition="'$(_SealForgeStateExists)' == 'true' and $([System.Text.RegularExpressions.Regex]::IsMatch('$(_SealForgeStateRaw)', '^pending\|v1\|[0-9A-Fa-f]{64}\|[0-9A-Fa-f]{64}\s*$'))">true</_SealForgeStatePending>
+      <_SealForgeStateOkContext Condition="'$(_SealForgeStateOk)' == 'true'">$([System.Text.RegularExpressions.Regex]::Match('$(_SealForgeStateRaw)', '^ok\|v1\|([0-9A-Fa-f]{64})\|[0-9A-Fa-f]{64}\|[0-9A-Fa-f]{64}\s*$').Groups[1].Value)</_SealForgeStateOkContext>
+      <_SealForgeStateOkInput Condition="'$(_SealForgeStateOk)' == 'true'">$([System.Text.RegularExpressions.Regex]::Match('$(_SealForgeStateRaw)', '^ok\|v1\|[0-9A-Fa-f]{64}\|([0-9A-Fa-f]{64})\|[0-9A-Fa-f]{64}\s*$').Groups[1].Value)</_SealForgeStateOkInput>
+      <_SealForgeStateOkOutput Condition="'$(_SealForgeStateOk)' == 'true'">$([System.Text.RegularExpressions.Regex]::Match('$(_SealForgeStateRaw)', '^ok\|v1\|[0-9A-Fa-f]{64}\|[0-9A-Fa-f]{64}\|([0-9A-Fa-f]{64})\s*$').Groups[1].Value)</_SealForgeStateOkOutput>
+      <_SealForgeStatePendingInput Condition="'$(_SealForgeStatePending)' == 'true'">$([System.Text.RegularExpressions.Regex]::Match('$(_SealForgeStateRaw)', '^pending\|v1\|[0-9A-Fa-f]{64}\|([0-9A-Fa-f]{64})\s*$').Groups[1].Value)</_SealForgeStatePendingInput>
+    </PropertyGroup>
+
+    <Error Condition="'$(_SealForgeStateExists)' == 'true' and '$(_SealForgeStateOk)' != 'true' and '$(_SealForgeStatePending)' != 'true'"
+           Text="SealForge signing state is malformed. Clean the project outputs or rebuild before continuing." />
+    <Error Condition="'$(_SealForgeStateOk)' == 'true' and '$(_SealForgeStateOkContext)' != '$(_SealForgeContextHash)' and '$(_SealForgeStateOkOutput)' == '$(_SealForgeCurrentHash)'"
+           Text="The output is already signed with a different signing context. Clean or rebuild the project before changing the server URL or signing permission." />
+    <Error Condition="'$(_SealForgeStatePending)' == 'true' and '$(_SealForgeStatePendingInput)' != '$(_SealForgeCurrentHash)'"
+           Text="A previous SealForge signing attempt is incomplete and the output changed. Clean or rebuild the project before signing again." />
+
+    <PropertyGroup>
+      <_SealForgeRestoreSigned Condition="'$(_SealForgeStateOk)' == 'true' and '$(_SealForgeStateOkContext)' == '$(_SealForgeContextHash)' and '$(_SealForgeStateOkInput)' == '$(_SealForgeCurrentHash)' and '$(_SealForgeStateOkOutput)' != '$(_SealForgeCurrentHash)'">true</_SealForgeRestoreSigned>
+      <_SealForgeAlreadySigned Condition="'$(_SealForgeStateOk)' == 'true' and '$(_SealForgeStateOkContext)' == '$(_SealForgeContextHash)' and '$(_SealForgeStateOkOutput)' == '$(_SealForgeCurrentHash)'">true</_SealForgeAlreadySigned>
+    </PropertyGroup>
+
+    <Error Condition="'$(_SealForgeRestoreSigned)' == 'true' and !Exists('$(_SealForgeSignedCopy)')"
+           Text="The recorded signed output copy is missing. Clean or rebuild the project before packaging." />
+    <GetFileHash Condition="'$(_SealForgeRestoreSigned)' == 'true' and Exists('$(_SealForgeSignedCopy)')" Files="$(_SealForgeSignedCopy)" Algorithm="SHA256">
+      <Output TaskParameter="Hash" PropertyName="_SealForgeStoredHash" />
+    </GetFileHash>
+    <Error Condition="'$(_SealForgeRestoreSigned)' == 'true' and '$(_SealForgeStoredHash)' != '$(_SealForgeStateOkOutput)'"
+           Text="The recorded signed output copy does not match the signing state. Clean or rebuild the project before packaging." />
+    <Copy Condition="'$(_SealForgeRestoreSigned)' == 'true' and '$(_SealForgeStoredHash)' == '$(_SealForgeStateOkOutput)'"
+          SourceFiles="$(_SealForgeSignedCopy)"
+          DestinationFiles="$(TargetPath)" />
+    <PropertyGroup>
+      <_SealForgeAlreadySigned Condition="'$(_SealForgeRestoreSigned)' == 'true' and '$(_SealForgeStoredHash)' == '$(_SealForgeStateOkOutput)'">true</_SealForgeAlreadySigned>
+    </PropertyGroup>
+
+    <WriteLinesToFile Condition="'$(_SealForgeAlreadySigned)' != 'true'"
+                      File="$(_SealForgeStateFile)"
+                      Lines="pending|v1|$(_SealForgeContextHash)|$(_SealForgeCurrentHash)"
+                      Overwrite="true" />
+    <Exec Condition="'$(_SealForgeAlreadySigned)' != 'true'"
+          Command='$(SealForgeCommand) sign "$(TargetPath)" --in-place'
           WorkingDirectory="$(MSBuildProjectDirectory)" />
-    <Touch Files="$(IntermediateOutputPath)sealforge-sign.stamp" AlwaysCreate="true" />
+    <GetFileHash Condition="'$(_SealForgeAlreadySigned)' != 'true'" Files="$(TargetPath)" Algorithm="SHA256">
+      <Output TaskParameter="Hash" PropertyName="_SealForgeOutputHash" />
+    </GetFileHash>
+    <Copy Condition="'$(_SealForgeAlreadySigned)' != 'true'"
+          SourceFiles="$(TargetPath)"
+          DestinationFiles="$(_SealForgeSignedCopy)" />
+    <WriteLinesToFile Condition="'$(_SealForgeAlreadySigned)' != 'true'"
+                      File="$(_SealForgeStateFile)"
+                      Lines="ok|v1|$(_SealForgeContextHash)|$(_SealForgeCurrentHash)|$(_SealForgeOutputHash)"
+                      Overwrite="true" />
+    <PropertyGroup>
+      <_SealForgeStateRecorded Condition="'$(_SealForgeAlreadySigned)' != 'true'">$([System.Text.RegularExpressions.Regex]::IsMatch('$([System.IO.File]::ReadAllText('$(_SealForgeStateFile)'))', '^ok\|v1\|$(_SealForgeContextHash)\|$(_SealForgeCurrentHash)\|$(_SealForgeOutputHash)\s*$'))</_SealForgeStateRecorded>
+    </PropertyGroup>
+    <Error Condition="'$(_SealForgeAlreadySigned)' != 'true' and '$(_SealForgeStateRecorded)' != 'True'"
+           Text="SealForge signing state could not be verified after signing. Do not package this output." />
   </Target>
 </Project>

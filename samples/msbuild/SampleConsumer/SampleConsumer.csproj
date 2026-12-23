@@ -6,6 +6,7 @@
     <OutputType>Library</OutputType>
     <AssemblyName>SampleConsumer</AssemblyName>
     <SealForgeEnabled Condition="'$(SealForgeEnabled)' == ''">false</SealForgeEnabled>
+    <SealForgeBeforeTargets>SealForgePackageArtifact</SealForgeBeforeTargets>
     <SealForgePackageDir Condition="'$(SealForgePackageDir)' == ''">$(OutputPath)package\</SealForgePackageDir>
   </PropertyGroup>
 

@@ -1,4 +1,5 @@
 using System.Net;
+using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -638,6 +639,228 @@ public class ClientFlowTests
         var ex = await ExpectSignFailureAsync(h, Request(h));
         Assert.Equal(SealForgeFailureKind.IncompleteDownload, ex.Kind);
         Assert.Equal(JobId, ex.JobId);
+    }
+
+    private static HttpResponseMessage UnreadableJsonResponse(int status, string? retryAfter = null, string? location = null)
+    {
+        var response = new HttpResponseMessage((HttpStatusCode)status)
+        {
+            Content = new StreamContent(new ThrowingResponseStream())
+        };
+        response.Content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
+        if (retryAfter is not null) response.Headers.TryAddWithoutValidation("Retry-After", retryAfter);
+        if (location is not null) response.Headers.TryAddWithoutValidation("Location", location);
+        return response;
+    }
+
+    [Fact]
+    public async Task Post429WithoutIdempotencySupport_IsSingleRateLimitErrorWithRetryAfter()
+    {
+        var h = CreateSimple((request, _) =>
+        {
+            if (request.Uri.AbsolutePath == "/api/v1/signing-permissions") return Permissions(capability: null);
+            if (request.Method == HttpMethod.Post)
+                return TestHttp.Json(429, "{\"error\":\"quota exceeded\",\"errorCode\":\"API_RATE_LIMITED\"}", retryAfter: "30");
+            throw new Xunit.Sdk.XunitException("Unexpected");
+        });
+        var ex = await ExpectSignFailureAsync(h, Request(h));
+        Assert.Equal(SealForgeFailureKind.Api, ex.Kind);
+        Assert.Equal(429, ex.HttpStatusCode);
+        Assert.Equal("API_RATE_LIMITED", ex.ErrorCode);
+        Assert.Equal(TimeSpan.FromSeconds(30), ex.RetryAfter);
+        Assert.Contains("Retry-After: 30", ex.Message);
+        var post = Assert.Single(h.Handler.Requests, r => r.Method == HttpMethod.Post);
+        Assert.False(post.Headers.ContainsKey("Idempotency-Key"));
+        Assert.Equal(TimeSpan.Zero, h.Time.GetUtcNow() - new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero));
+    }
+
+    [Fact]
+    public async Task Post429WithIdempotencySupportAndUnreadableBody_WaitsRetryAfterAndReusesKeyAndContent()
+    {
+        var postCount = 0;
+        var h = CreateSimple((request, _) =>
+        {
+            if (request.Uri.AbsolutePath == "/api/v1/signing-permissions") return Permissions();
+            if (request.Method == HttpMethod.Post)
+            {
+                var n = Interlocked.Increment(ref postCount);
+                return n == 1
+                    ? UnreadableJsonResponse(429, retryAfter: "30")
+                    : SubmitCreated();
+            }
+            if (request.Uri.AbsolutePath.EndsWith("/download", StringComparison.Ordinal)) return DownloadOk();
+            return ReadyStatus(OutputSha);
+        });
+        var task = h.Client.SignAsync(Request(h));
+        await AsyncWait.UntilAsync(() => postCount == 1);
+        await Task.Delay(20);
+        h.Time.Advance(TimeSpan.FromSeconds(29.9));
+        await Task.Delay(15);
+        Assert.Equal(1, postCount);
+        h.Time.Advance(TimeSpan.FromSeconds(0.1));
+        var result = await task;
+        Assert.Equal(JobId, result.JobId);
+        var posts = h.Handler.Requests.Where(r => r.Method == HttpMethod.Post).ToArray();
+        Assert.Equal(2, posts.Length);
+        Assert.Equal(posts[0].Headers["Idempotency-Key"].Single(), posts[1].Headers["Idempotency-Key"].Single());
+        Assert.Equal(InputBytes, MultipartInspector.Parse(posts[0]).Named("artifact").Single().Data);
+        Assert.Equal(InputBytes, MultipartInspector.Parse(posts[1]).Named("artifact").Single().Data);
+    }
+
+    [Fact]
+    public async Task UnreadableErrorBody_Preserves401And403WithoutRetryForGetAndPost()
+    {
+        foreach (var status in new[] { 401, 403 })
+        {
+            var get = CreateSimple((_, _) => UnreadableJsonResponse(status, retryAfter: "1"));
+            var getEx = await ExpectSignFailureAsync(get, Request(get));
+            Assert.Equal(status == 401 ? SealForgeFailureKind.Authentication : SealForgeFailureKind.Permission, getEx.Kind);
+            Assert.Equal(status, getEx.HttpStatusCode);
+            Assert.Single(get.Handler.Requests);
+            Assert.Equal(TimeSpan.Zero, get.Time.GetUtcNow() - new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero));
+
+            var post = CreateSimple((request, _) =>
+            {
+                if (request.Uri.AbsolutePath == "/api/v1/signing-permissions") return Permissions();
+                if (request.Method == HttpMethod.Post) return UnreadableJsonResponse(status, retryAfter: "1");
+                throw new Xunit.Sdk.XunitException("Unexpected");
+            });
+            var postEx = await ExpectSignFailureAsync(post, Request(post));
+            Assert.Equal(status == 401 ? SealForgeFailureKind.Authentication : SealForgeFailureKind.Permission, postEx.Kind);
+            Assert.Equal(status, postEx.HttpStatusCode);
+            Assert.Single(post.Handler.Requests, r => r.Method == HttpMethod.Post);
+            Assert.Equal(TimeSpan.Zero, post.Time.GetUtcNow() - new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero));
+        }
+    }
+
+    [Fact]
+    public async Task Permissions429WithUnreadableBody_WaitsRetryAfterWithoutShortening()
+    {
+        var calls = 0;
+        var h = CreateSimple((_, _) =>
+            Interlocked.Increment(ref calls) == 1
+                ? UnreadableJsonResponse(429, retryAfter: "30")
+                : Permissions());
+        var task = h.Client.GetSigningPermissionsAsync(new SealForgeConnection(BaseUri, ApiKey), timeout: TimeSpan.FromMinutes(1));
+        await AsyncWait.UntilAsync(() => calls == 1);
+        await Task.Delay(20);
+        h.Time.Advance(TimeSpan.FromSeconds(29.9));
+        await Task.Delay(15);
+        Assert.Equal(1, calls);
+        h.Time.Advance(TimeSpan.FromSeconds(0.1));
+        var result = await task;
+        Assert.Single(result.Permissions);
+        Assert.Equal(2, calls);
+    }
+
+    [Fact]
+    public async Task UnsupportedPost429WithUnreadableBody_ReportsRateLimitAndRetryAfterOnce()
+    {
+        var h = CreateSimple((request, _) =>
+        {
+            if (request.Uri.AbsolutePath == "/api/v1/signing-permissions") return Permissions(capability: null);
+            if (request.Method == HttpMethod.Post) return UnreadableJsonResponse(429, retryAfter: "30");
+            throw new Xunit.Sdk.XunitException("Unexpected");
+        });
+        var ex = await ExpectSignFailureAsync(h, Request(h));
+        Assert.Equal(SealForgeFailureKind.Api, ex.Kind);
+        Assert.Equal(429, ex.HttpStatusCode);
+        Assert.Equal(TimeSpan.FromSeconds(30), ex.RetryAfter);
+        Assert.Contains("rate limited", ex.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("Retry-After: 30", ex.Message);
+        var post = Assert.Single(h.Handler.Requests, r => r.Method == HttpMethod.Post);
+        Assert.False(post.Headers.ContainsKey("Idempotency-Key"));
+        Assert.Equal(TimeSpan.Zero, h.Time.GetUtcNow() - new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero));
+    }
+
+    [Fact]
+    public async Task UnsupportedPost201WithUnreadableBody_ReportsAmbiguousSubmissionOnce()
+    {
+        var h = CreateSimple((request, _) =>
+        {
+            if (request.Uri.AbsolutePath == "/api/v1/signing-permissions") return Permissions(capability: null);
+            if (request.Method == HttpMethod.Post) return UnreadableJsonResponse(201);
+            throw new Xunit.Sdk.XunitException("Unexpected");
+        });
+        var ex = await ExpectSignFailureAsync(h, Request(h));
+        Assert.Equal(SealForgeFailureKind.AmbiguousSubmission, ex.Kind);
+        Assert.Equal(201, ex.HttpStatusCode);
+        Assert.True(ex.SubmissionOutcomeUnknown);
+        Assert.Single(h.Handler.Requests, r => r.Method == HttpMethod.Post);
+        Assert.Equal(TimeSpan.Zero, h.Time.GetUtcNow() - new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero));
+    }
+
+    [Fact]
+    public async Task SupportedPost201WithUnreadableBody_RetriesSameKeyThenAcceptsReplay()
+    {
+        var postCount = 0;
+        var h = CreateSimple((request, _) =>
+        {
+            if (request.Uri.AbsolutePath == "/api/v1/signing-permissions") return Permissions();
+            if (request.Method == HttpMethod.Post)
+            {
+                var n = Interlocked.Increment(ref postCount);
+                return n == 1
+                    ? UnreadableJsonResponse(201, location: $"/api/v1/jobs/{JobId:D}")
+                    : TestHttp.Json(200, Status(JobId, "Queued"), location: $"/api/v1/jobs/{JobId:D}", replay: "true");
+            }
+            if (request.Uri.AbsolutePath.EndsWith("/download", StringComparison.Ordinal)) return DownloadOk();
+            return ReadyStatus(OutputSha);
+        });
+        var task = h.Client.SignAsync(Request(h));
+        await AsyncWait.UntilAsync(() => postCount == 1);
+        await Task.Delay(20);
+        h.Time.Advance(TimeSpan.FromSeconds(2));
+        var result = await task;
+        Assert.True(result.Replayed);
+        var posts = h.Handler.Requests.Where(r => r.Method == HttpMethod.Post).ToArray();
+        Assert.Equal(2, posts.Length);
+        Assert.Equal(posts[0].Headers["Idempotency-Key"].Single(), posts[1].Headers["Idempotency-Key"].Single());
+        Assert.Equal(InputBytes, MultipartInspector.Parse(posts[1]).Named("artifact").Single().Data);
+    }
+
+    [Fact]
+    public async Task TimeoutAfterRetriedSubmit_DoesNotClaimNoAutomaticRetryWasPerformed()
+    {
+        var postCount = 0;
+        var h = CreateSimple((request, _) =>
+        {
+            if (request.Uri.AbsolutePath == "/api/v1/signing-permissions") return Permissions();
+            if (request.Method == HttpMethod.Post)
+            {
+                Interlocked.Increment(ref postCount);
+                return UnreadableJsonResponse(201, location: $"/api/v1/jobs/{JobId:D}");
+            }
+            throw new Xunit.Sdk.XunitException("Unexpected");
+        });
+        var task = h.Client.SignAsync(Request(h, timeout: TimeSpan.FromSeconds(3)));
+        await AsyncWait.UntilAsync(() => postCount == 1);
+        await Task.Delay(20);
+        h.Time.Advance(TimeSpan.FromSeconds(2));
+        await AsyncWait.UntilAsync(() => postCount >= 2);
+        var ex = await Assert.ThrowsAsync<SealForgeException>(() => task);
+        Assert.Equal(SealForgeFailureKind.Timeout, ex.Kind);
+        Assert.Equal(2, postCount);
+        Assert.DoesNotContain("no automatic retry was performed", ex.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("submission result is unknown", ex.Message, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private sealed class ThrowingResponseStream : Stream
+    {
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+        public override void Flush() { }
+        public override int Read(byte[] buffer, int offset, int count) => throw new IOException("response body interrupted");
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+            => ValueTask.FromException<int>(new IOException("response body interrupted"));
+        public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken)
+            => Task.FromException<int>(new IOException("response body interrupted"));
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
     }
 
     private static async Task AdvanceUntilCompleteAsync(Harness h, Task task)

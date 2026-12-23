@@ -9,7 +9,8 @@ public sealed class FakeConsole : ICliConsole
     public Queue<string?> LineInputs { get; } = new();
     public Queue<string?> SecretInputs { get; } = new();
     public List<string> Prompts { get; } = new();
-    public TextWriter Out => OutWriter;
+    public TextWriter? OutOverride { get; set; }
+    public TextWriter Out => OutOverride ?? OutWriter;
     public TextWriter Error => ErrorWriter;
 
     public string? ReadLine(string prompt)
@@ -41,6 +42,7 @@ public sealed class FakeCredentialStore : ICredentialStore
     public bool IsSupported { get; set; } = true;
     public int Reads { get; private set; }
     public int Writes { get; private set; }
+    public Func<Uri, string, Exception?>? WriteFailure { get; set; }
     public string? Read(Uri serverBaseUri)
     {
         Reads++;
@@ -50,7 +52,10 @@ public sealed class FakeCredentialStore : ICredentialStore
     public void Write(Uri serverBaseUri, string apiKey)
     {
         Writes++;
-        Keys[SealForge.Client.ServerEndpoint.Normalize(serverBaseUri).AbsoluteUri] = apiKey;
+        var normalized = SealForge.Client.ServerEndpoint.Normalize(serverBaseUri);
+        var failure = WriteFailure?.Invoke(normalized, apiKey);
+        if (failure is not null) throw failure;
+        Keys[normalized.AbsoluteUri] = apiKey;
     }
     public void Delete(Uri serverBaseUri)
     {

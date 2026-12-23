@@ -5,6 +5,8 @@ namespace SealForge.Cli.Tests;
 
 public class MsBuildSampleTests
 {
+    private const string DummyApiKey = "FAKE-API-KEY-DO-NOT-STORE";
+
     private static string FindRepoRoot()
     {
         var dir = new DirectoryInfo(AppContext.BaseDirectory);
@@ -29,7 +31,13 @@ public class MsBuildSampleTests
             UseShellExecute = false
         };
         foreach (var argument in arguments) start.ArgumentList.Add(argument);
-        foreach (var pair in environment) start.Environment[pair.Key] = pair.Value;
+        foreach (var name in new[] { "SEALFORGE_URL", "SEALFORGE_ASSIGNMENT_ID", "SEALFORGE_API_KEY_FILE", "FAKE_SIGN_LOG", "FAKE_SIGN_FAIL" })
+            start.Environment.Remove(name);
+        foreach (var pair in environment)
+        {
+            if (pair.Value is null) start.Environment.Remove(pair.Key);
+            else start.Environment[pair.Key] = pair.Value;
+        }
         using var process = Process.Start(start) ?? throw new InvalidOperationException("dotnet could not be started.");
         var stdout = process.StandardOutput.ReadToEndAsync();
         var stderr = process.StandardError.ReadToEndAsync();
@@ -39,28 +47,58 @@ public class MsBuildSampleTests
 
     private static string CreateFakeSigner(string root)
     {
-        var toolDir = Path.Combine(root, "tool dir");
+        var toolDir = Path.Combine(root, "tool");
         Directory.CreateDirectory(toolDir);
-        var script = Path.Combine(toolDir, "fake signer.sh");
-        File.WriteAllText(script,
-            """
-            #!/bin/sh
-            set -eu
-            [ "$#" -eq 3 ] || exit 90
-            [ "$1" = "sign" ] || exit 91
-            [ "$3" = "--in-place" ] || exit 92
-            target="$2"
-            [ -f "$target" ] || exit 93
-            if [ "${FAKE_SIGN_FAIL:-0}" = "1" ]; then
-              printf 'fake sign failed\n' >&2
-              exit 23
-            fi
-            if [ -n "${FAKE_SIGN_LOG:-}" ]; then printf '%s\n' "$target" >> "$FAKE_SIGN_LOG"; fi
-            printf 'SIGNED-MARKER' >> "$target"
-            """);
-        if (!OperatingSystem.IsWindows())
+        if (OperatingSystem.IsWindows())
+        {
+            var script = Path.Combine(toolDir, "fake-signer.cmd");
+            File.WriteAllText(script,
+                """
+                @echo off
+                setlocal EnableExtensions
+                if "%~1"=="sign" goto args_ok
+                exit /b 91
+                :args_ok
+                if "%~3"=="--in-place" goto inplace_ok
+                exit /b 92
+                :inplace_ok
+                if exist "%~2" goto target_ok
+                exit /b 93
+                :target_ok
+                if "%FAKE_SIGN_FAIL%"=="1" (
+                  echo fake sign failed 1>&2
+                  exit /b 23
+                )
+                if defined FAKE_SIGN_LOG (
+                  >>"%FAKE_SIGN_LOG%" echo %~2
+                )
+                >>"%~2" echo SIGNED-MARKER
+                exit /b 0
+                """);
+            return script;
+        }
+        else
+        {
+            var script = Path.Combine(toolDir, "fake-signer.sh");
+            File.WriteAllText(script,
+                """
+                #!/bin/sh
+                set -eu
+                [ "$#" -eq 3 ] || exit 90
+                [ "$1" = "sign" ] || exit 91
+                [ "$3" = "--in-place" ] || exit 92
+                target="$2"
+                [ -f "$target" ] || exit 93
+                if [ "${FAKE_SIGN_FAIL:-0}" = "1" ]; then
+                  printf 'fake sign failed\n' >&2
+                  exit 23
+                fi
+                if [ -n "${FAKE_SIGN_LOG:-}" ]; then printf '%s\n' "$target" >> "$FAKE_SIGN_LOG"; fi
+                printf 'SIGNED-MARKER' >> "$target"
+                """);
             File.SetUnixFileMode(script, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
-        return script;
+            return script;
+        }
     }
 
     private static IReadOnlyList<string> BuildArgs(
@@ -69,7 +107,8 @@ public class MsBuildSampleTests
         string script,
         bool enabled,
         bool designTime = false,
-        bool noRestore = false)
+        bool noRestore = false,
+        string? version = null)
     {
         var project = Path.Combine(repoRoot, "samples", "msbuild", "SampleConsumer", "SampleConsumer.csproj");
         var args = new List<string>
@@ -83,31 +122,60 @@ public class MsBuildSampleTests
         if (noRestore) args.Add("--no-restore");
         if (enabled) args.Add("-p:SealForgeEnabled=true");
         if (designTime) args.Add("-p:DesignTimeBuild=true");
+        if (version is not null) args.Add($"-p:Version={version}");
         return args;
     }
 
-    [Fact]
-    public async Task SampleMsBuildTarget_SignsBeforePackage_StopsOnFailure_AndHonorsEnableAndDesignTime()
+    private static Dictionary<string, string?> SigningEnvironment(
+        string keyFile,
+        string? log,
+        string? url = "https://sealforge.test",
+        string? assignment = "11111111-1111-1111-1111-111111111111",
+        bool fail = false)
     {
-        if (OperatingSystem.IsWindows())
+        var env = new Dictionary<string, string?>
         {
-            // This filesystem-level sample uses a POSIX shell stand-in for the signer;
-            // the Windows verification steps are reported as not run from Linux.
-            return;
-        }
+            ["SEALFORGE_URL"] = url,
+            ["SEALFORGE_ASSIGNMENT_ID"] = assignment,
+            ["SEALFORGE_API_KEY_FILE"] = keyFile,
+            ["FAKE_SIGN_LOG"] = log,
+            ["FAKE_SIGN_FAIL"] = fail ? "1" : null
+        };
+        return env;
+    }
 
+    private static string FindSingleStateFile(string root)
+    {
+        var files = Directory.GetFiles(Path.Combine(root, "obj"), "sealforge-sign.state", SearchOption.AllDirectories);
+        return Assert.Single(files);
+    }
+
+    private static void AssertNoSecretStored(string root)
+    {
+        foreach (var file in Directory.GetFiles(Path.Combine(root, "obj"), "*", SearchOption.AllDirectories))
+        {
+            var text = Encoding.Latin1.GetString(File.ReadAllBytes(file));
+            Assert.DoesNotContain(DummyApiKey, text);
+        }
+    }
+
+    [Fact]
+    public async Task SampleMsBuildTarget_ValidatesHashesAndContext_PreventsBlindResign_AndStopsOnFailure()
+    {
         var repoRoot = FindRepoRoot();
         var root = Path.Combine(Path.GetTempPath(), "sealforge-msbuild-test-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(root);
         try
         {
             var script = CreateFakeSigner(root);
+            var keyFile = Path.Combine(root, "api-key");
+            File.WriteAllText(keyFile, DummyApiKey);
             var log = Path.Combine(root, "calls.log");
-            var env = new Dictionary<string, string?> { ["FAKE_SIGN_LOG"] = log };
 
             // Successful signed build: the packaging step sees the signed file.
             var successRoot = Path.Combine(root, "success");
             Directory.CreateDirectory(successRoot);
+            var env = SigningEnvironment(keyFile, log);
             var result = await RunDotnetAsync(BuildArgs(repoRoot, successRoot, script, enabled: true), repoRoot, env);
             Assert.True(result.ExitCode == 0, result.StdOut + result.StdErr);
             var targetPath = Path.Combine(successRoot, "out", "Release", "net10.0", "SampleConsumer.dll");
@@ -115,27 +183,91 @@ public class MsBuildSampleTests
             Assert.True(File.Exists(packagePath));
             Assert.Contains("SIGNED-MARKER", Encoding.Latin1.GetString(await File.ReadAllBytesAsync(packagePath)));
             Assert.Equal(new[] { targetPath }, await File.ReadAllLinesAsync(log));
+            var statePath = FindSingleStateFile(successRoot);
+            var firstState = await File.ReadAllTextAsync(statePath);
+            Assert.StartsWith("ok|v1|", firstState);
+            AssertNoSecretStored(successRoot);
 
-            // Repeated incremental build must not submit the same unchanged output again.
+            // Repeated incremental build restores the recorded signed output without another job.
             var second = await RunDotnetAsync(BuildArgs(repoRoot, successRoot, script, enabled: true, noRestore: true), repoRoot, env);
             Assert.True(second.ExitCode == 0, second.StdOut + second.StdErr);
-            Assert.Equal(new[] { targetPath }, await File.ReadAllLinesAsync(log));
+            Assert.Single(await File.ReadAllLinesAsync(log));
+            Assert.Contains("SIGNED-MARKER", Encoding.Latin1.GetString(await File.ReadAllBytesAsync(packagePath)));
+            Assert.Equal(firstState, await File.ReadAllTextAsync(statePath));
 
-            // Signing failure stops MSBuild and the packaging target never runs.
+            // A signed output cannot be reused or blindly re-signed when the signing context changes.
+            var directArgs = new List<string>
+            {
+                "msbuild", Path.Combine(repoRoot, "samples", "msbuild", "SampleConsumer", "SampleConsumer.csproj"),
+                "-t:SealForgeSignArtifact", "-p:BuildingProject=true", "-p:Configuration=Release",
+                "-p:SealForgeEnabled=true", $"-p:SealForgeExe={script}",
+                $"-p:BaseOutputPath={Path.Combine(successRoot, "out")}{Path.DirectorySeparatorChar}",
+                $"-p:BaseIntermediateOutputPath={Path.Combine(successRoot, "obj")}{Path.DirectorySeparatorChar}", "-v:quiet"
+            };
+            var signedBytes = await File.ReadAllBytesAsync(targetPath);
+            var contextChanged = await RunDotnetAsync(
+                directArgs, repoRoot,
+                SigningEnvironment(keyFile, log, assignment: "22222222-2222-2222-2222-222222222222"));
+            Assert.NotEqual(0, contextChanged.ExitCode);
+            Assert.Contains("different signing context", contextChanged.StdOut + contextChanged.StdErr);
+            Assert.Equal(signedBytes, await File.ReadAllBytesAsync(targetPath));
+            Assert.Single(await File.ReadAllLinesAsync(log));
+
+            // A normal rebuild refreshes the unsigned input; changed context signs from that clean input.
+            var newContextEnv = SigningEnvironment(keyFile, log, assignment: "22222222-2222-2222-2222-222222222222");
+            var contextRebuild = await RunDotnetAsync(BuildArgs(repoRoot, successRoot, script, enabled: true, noRestore: true), repoRoot, newContextEnv);
+            Assert.True(contextRebuild.ExitCode == 0, contextRebuild.StdOut + contextRebuild.StdErr);
+            Assert.Equal(2, (await File.ReadAllLinesAsync(log)).Length);
+            var contextState = await File.ReadAllTextAsync(statePath);
+            Assert.StartsWith("ok|v1|", contextState);
+            Assert.NotEqual(firstState, contextState);
+
+            // Changed output content invalidates the previous record and signs again.
+            var versionChanged = await RunDotnetAsync(
+                BuildArgs(repoRoot, successRoot, script, enabled: true, noRestore: true, version: "9.9.9-test"),
+                repoRoot, newContextEnv);
+            Assert.True(versionChanged.ExitCode == 0, versionChanged.StdOut + versionChanged.StdErr);
+            Assert.Equal(3, (await File.ReadAllLinesAsync(log)).Length);
+            Assert.NotEqual(contextState, await File.ReadAllTextAsync(statePath));
+
+            // Missing signing context stops before signing or packaging.
+            File.Delete(packagePath);
+            var missingContext = await RunDotnetAsync(
+                BuildArgs(repoRoot, successRoot, script, enabled: true, noRestore: true),
+                repoRoot,
+                SigningEnvironment(keyFile, log, url: null, assignment: null));
+            Assert.NotEqual(0, missingContext.ExitCode);
+            Assert.Contains("signing context is not available", missingContext.StdOut + missingContext.StdErr);
+            Assert.False(File.Exists(packagePath));
+            Assert.Equal(3, (await File.ReadAllLinesAsync(log)).Length);
+
+            // Signing failure stops MSBuild, creates no valid success record, and never packages.
             var failRoot = Path.Combine(root, "fail");
             Directory.CreateDirectory(failRoot);
             var failLog = Path.Combine(failRoot, "calls.log");
-            var failEnv = new Dictionary<string, string?> { ["FAKE_SIGN_LOG"] = failLog, ["FAKE_SIGN_FAIL"] = "1" };
+            var failEnv = SigningEnvironment(keyFile, failLog, fail: true);
             var failed = await RunDotnetAsync(BuildArgs(repoRoot, failRoot, script, enabled: true), repoRoot, failEnv);
             Assert.NotEqual(0, failed.ExitCode);
             Assert.False(File.Exists(Path.Combine(failRoot, "pkg", "SampleConsumer.dll")));
             Assert.False(File.Exists(failLog));
+            var failedState = FindSingleStateFile(failRoot);
+            Assert.StartsWith("pending|v1|", await File.ReadAllTextAsync(failedState));
             Assert.Contains("MSB3073", failed.StdOut + failed.StdErr);
+
+            // A retry from the unchanged failed output is allowed and replaces the pending state with success.
+            var retryEnv = SigningEnvironment(keyFile, failLog);
+            var retried = await RunDotnetAsync(BuildArgs(repoRoot, failRoot, script, enabled: true, noRestore: true), repoRoot, retryEnv);
+            Assert.True(retried.ExitCode == 0, retried.StdOut + retried.StdErr);
+            Assert.StartsWith("ok|v1|", await File.ReadAllTextAsync(failedState));
+            var retriedPackage = Path.Combine(failRoot, "pkg", "SampleConsumer.dll");
+            Assert.Contains("SIGNED-MARKER", Encoding.Latin1.GetString(await File.ReadAllBytesAsync(retriedPackage)));
+            Assert.Single(await File.ReadAllLinesAsync(failLog));
 
             // Disabled signing skips the target; packaging still copies the unsigned output.
             var disabledRoot = Path.Combine(root, "disabled");
             Directory.CreateDirectory(disabledRoot);
-            var disabled = await RunDotnetAsync(BuildArgs(repoRoot, disabledRoot, script, enabled: false), repoRoot, env);
+            var disabledEnv = SigningEnvironment(keyFile, log);
+            var disabled = await RunDotnetAsync(BuildArgs(repoRoot, disabledRoot, script, enabled: false), repoRoot, disabledEnv);
             Assert.True(disabled.ExitCode == 0, disabled.StdOut + disabled.StdErr);
             var disabledPackage = Path.Combine(disabledRoot, "pkg", "SampleConsumer.dll");
             Assert.True(File.Exists(disabledPackage));
@@ -145,10 +277,8 @@ public class MsBuildSampleTests
             var designRoot = Path.Combine(root, "design");
             Directory.CreateDirectory(designRoot);
             var designLog = Path.Combine(designRoot, "calls.log");
-            var design = await RunDotnetAsync(
-                BuildArgs(repoRoot, designRoot, script, enabled: true, designTime: true),
-                repoRoot,
-                new Dictionary<string, string?> { ["FAKE_SIGN_LOG"] = designLog });
+            var designEnv = SigningEnvironment(keyFile, designLog);
+            var design = await RunDotnetAsync(BuildArgs(repoRoot, designRoot, script, enabled: true, designTime: true), repoRoot, designEnv);
             Assert.True(design.ExitCode == 0, design.StdOut + design.StdErr);
             Assert.False(File.Exists(designLog));
             Assert.False(File.Exists(Path.Combine(designRoot, "pkg", "SampleConsumer.dll")));

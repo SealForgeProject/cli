@@ -360,23 +360,18 @@ public sealed class SealForgeClient
                     "Artifact source could not be read.", innerException: ex);
             }
 
-            JsonHttpResponse response;
+            int responseStatus;
+            Dictionary<string, IReadOnlyList<string>> responseHeaders;
+            string body;
+            Exception? bodyFailure;
             try
             {
                 using (message)
                 using (var rawResponse = await _http.SendAsync(message, HttpCompletionOption.ResponseHeadersRead, mainToken).ConfigureAwait(false))
                 {
-                    var headers = CaptureHeaders(rawResponse);
-                    string body;
-                    try
-                    {
-                        body = await ReadBodyAsync(rawResponse.Content, 1024 * 1024, mainToken).ConfigureAwait(false);
-                    }
-                    catch (Exception ex) when (!mainToken.IsCancellationRequested && IsTransportException(ex))
-                    {
-                        throw new TransportFailureException(ex);
-                    }
-                    response = new JsonHttpResponse((int)rawResponse.StatusCode, body, headers);
+                    responseStatus = (int)rawResponse.StatusCode;
+                    responseHeaders = CaptureHeaders(rawResponse);
+                    (body, bodyFailure) = await ReadResponseBodyOrErrorAsync(rawResponse.Content, 1024 * 1024, mainToken).ConfigureAwait(false);
                 }
             }
             catch (Exception ex) when (ContainsSourceChanged(ex))
@@ -384,31 +379,11 @@ public sealed class SealForgeClient
                 throw new SealForgeException(SealForgeFailureKind.SourceChanged, SealForgeStage.SubmitJob,
                     "Artifact source changed while uploading; the submission was aborted.", innerException: ex);
             }
-            catch (TransportFailureException ex)
+            catch (OperationCanceledException) when (mainToken.IsCancellationRequested)
             {
-                if (idempotencyKey is null)
-                {
-                    throw new SealForgeException(
-                        SealForgeFailureKind.AmbiguousSubmission,
-                        SealForgeStage.SubmitJob,
-                        "Submission outcome is unknown after a transport failure; no automatic retry was performed because the server did not advertise idempotency support.",
-                        submissionOutcomeUnknown: true,
-                        innerException: ex.InnerException ?? ex);
-                }
-                if (attempt >= _options.MaxAttempts)
-                {
-                    throw new SealForgeException(
-                        SealForgeFailureKind.AmbiguousSubmission,
-                        SealForgeStage.SubmitJob,
-                        $"Submission outcome is unknown after {attempt} attempts with the same Idempotency-Key.",
-                        submissionOutcomeUnknown: true,
-                        innerException: ex.InnerException ?? ex);
-                }
-                await WaitAsync(backoff, deadline, mainToken, timeoutToken, callerToken).ConfigureAwait(false);
-                backoff = IncreaseDelay(backoff, _options.RetryMaxDelay);
-                continue;
+                throw;
             }
-            catch (Exception ex) when (!mainToken.IsCancellationRequested && ex is HttpRequestException or IOException or System.Net.Sockets.SocketException or OperationCanceledException)
+            catch (Exception ex) when (ex is HttpRequestException or IOException or System.Net.Sockets.SocketException or OperationCanceledException)
             {
                 if (idempotencyKey is null)
                 {
@@ -433,9 +408,37 @@ public sealed class SealForgeClient
                 continue;
             }
 
+            var response = new JsonHttpResponse(responseStatus, body, responseHeaders);
             var status = response.StatusCode;
             if (status == 201)
             {
+                if (bodyFailure is not null)
+                {
+                    if (idempotencyKey is null)
+                    {
+                        throw new SealForgeException(
+                            SealForgeFailureKind.AmbiguousSubmission,
+                            SealForgeStage.SubmitJob,
+                            "Submission outcome is unknown after HTTP 201 but the response body could not be read; no automatic retry was performed because the server did not advertise idempotency support.",
+                            httpStatusCode: status,
+                            submissionOutcomeUnknown: true,
+                            innerException: bodyFailure);
+                    }
+                    if (attempt >= _options.MaxAttempts)
+                    {
+                        throw new SealForgeException(
+                            SealForgeFailureKind.AmbiguousSubmission,
+                            SealForgeStage.SubmitJob,
+                            $"Submission outcome is unknown after {attempt} attempts with the same Idempotency-Key; the last HTTP 201 response body could not be read.",
+                            httpStatusCode: status,
+                            submissionOutcomeUnknown: true,
+                            innerException: bodyFailure);
+                    }
+                    await WaitAsync(backoff, deadline, mainToken, timeoutToken, callerToken).ConfigureAwait(false);
+                    backoff = IncreaseDelay(backoff, _options.RetryMaxDelay);
+                    continue;
+                }
+
                 var parsed = ParseStatusResponse(response.Body, status, null, request.Connection.ApiKey);
                 if (response.Headers.TryGetValue("Location", out var locationValues)
                     && !IsLocationConsistent(locationValues, request.Connection.BaseUri, parsed.JobId))
@@ -448,6 +451,26 @@ public sealed class SealForgeClient
 
             if (status == 200)
             {
+                if (bodyFailure is not null)
+                {
+                    if (idempotencyKey is not null)
+                    {
+                        if (attempt >= _options.MaxAttempts)
+                        {
+                            throw new SealForgeException(
+                                SealForgeFailureKind.Api,
+                                SealForgeStage.SubmitJob,
+                                $"HTTP {status} response body could not be read after {attempt} attempts with the same Idempotency-Key.",
+                                httpStatusCode: status,
+                                innerException: bodyFailure);
+                        }
+                        await WaitAsync(backoff, deadline, mainToken, timeoutToken, callerToken).ConfigureAwait(false);
+                        backoff = IncreaseDelay(backoff, _options.RetryMaxDelay);
+                        continue;
+                    }
+                    throw MapHttpException(response, SealForgeStage.SubmitJob, null, request.Connection);
+                }
+
                 var replayHeaderOk = response.Headers.TryGetValue("Idempotency-Replayed", out var replayValues)
                     && replayValues.Count == 1
                     && string.Equals(replayValues[0].Trim(), "true", StringComparison.OrdinalIgnoreCase);
@@ -481,9 +504,22 @@ public sealed class SealForgeClient
                 continue;
             }
 
-            if (status == 429 || status is 502 or 503 or 504)
+            if (status == 429)
             {
-                if (status != 429 && idempotencyKey is null)
+                if (idempotencyKey is null)
+                    throw MapHttpException(response, SealForgeStage.SubmitJob, null, request.Connection);
+                if (attempt >= _options.MaxAttempts)
+                    throw MapHttpException(response, SealForgeStage.SubmitJob, null, request.Connection, idempotencyKey);
+
+                var wait = ComputeRetryDelay(response.RetryAfterValues, backoff);
+                await WaitAsync(wait, deadline, mainToken, timeoutToken, callerToken).ConfigureAwait(false);
+                backoff = IncreaseDelay(backoff, _options.RetryMaxDelay);
+                continue;
+            }
+
+            if (status is 502 or 503 or 504)
+            {
+                if (idempotencyKey is null)
                 {
                     throw new SealForgeException(
                         SealForgeFailureKind.AmbiguousSubmission,
@@ -491,7 +527,8 @@ public sealed class SealForgeClient
                         $"Submission outcome may be unknown after HTTP {status}; no automatic retry was performed because the server did not advertise idempotency support.",
                         httpStatusCode: status,
                         errorCode: response.ErrorCode,
-                        submissionOutcomeUnknown: true);
+                        submissionOutcomeUnknown: true,
+                        innerException: bodyFailure);
                 }
                 if (attempt >= _options.MaxAttempts)
                     throw MapHttpException(response, SealForgeStage.SubmitJob, null, request.Connection, idempotencyKey);
@@ -775,36 +812,35 @@ public sealed class SealForgeClient
         var backoff = _options.RetryInitialDelay;
         for (var attempt = 1; ; attempt++)
         {
-            JsonHttpResponse response;
+            int responseStatus;
+            Dictionary<string, IReadOnlyList<string>> responseHeaders;
+            string body;
+            Exception? bodyFailure;
             try
             {
                 using var request = requestFactory();
                 using var raw = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, mainToken).ConfigureAwait(false);
-                var headers = CaptureHeaders(raw);
-                string body;
-                try
-                {
-                    body = await ReadBodyAsync(raw.Content, 4 * 1024 * 1024, mainToken).ConfigureAwait(false);
-                }
-                catch (Exception ex) when (!mainToken.IsCancellationRequested && IsTransportException(ex))
-                {
-                    throw new TransportFailureException(ex);
-                }
-                response = new JsonHttpResponse((int)raw.StatusCode, body, headers);
+                responseStatus = (int)raw.StatusCode;
+                responseHeaders = CaptureHeaders(raw);
+                (body, bodyFailure) = await ReadResponseBodyOrErrorAsync(raw.Content, 4 * 1024 * 1024, mainToken).ConfigureAwait(false);
             }
-            catch (Exception ex) when (!mainToken.IsCancellationRequested
-                && (ex is TransportFailureException or HttpRequestException or IOException or System.Net.Sockets.SocketException or OperationCanceledException))
+            catch (OperationCanceledException) when (mainToken.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex) when (IsTransportException(ex))
             {
                 if (attempt >= _options.MaxAttempts)
                 {
                     throw new SealForgeException(SealForgeFailureKind.Transport, stage,
-                        $"Request failed after {attempt} attempts due to a transport error.", jobId: jobId, innerException: ex.InnerException ?? ex);
+                        $"Request failed after {attempt} attempts due to a transport error.", jobId: jobId, innerException: ex);
                 }
                 await WaitAsync(backoff, deadline, mainToken, timeoutToken, callerToken).ConfigureAwait(false);
                 backoff = IncreaseDelay(backoff, _options.RetryMaxDelay);
                 continue;
             }
 
+            var response = new JsonHttpResponse(responseStatus, body, responseHeaders);
             var status = response.StatusCode;
             if (status == 429 || status is 502 or 503 or 504)
             {
@@ -812,6 +848,18 @@ public sealed class SealForgeClient
                     throw MapHttpException(response, stage, jobId, connection);
                 var wait = ComputeRetryDelay(response.RetryAfterValues, backoff);
                 await WaitAsync(wait, deadline, mainToken, timeoutToken, callerToken).ConfigureAwait(false);
+                backoff = IncreaseDelay(backoff, _options.RetryMaxDelay);
+                continue;
+            }
+            if (bodyFailure is not null && status is >= 200 and < 300)
+            {
+                if (attempt >= _options.MaxAttempts)
+                {
+                    throw new SealForgeException(SealForgeFailureKind.Transport, stage,
+                        $"HTTP {status} response body could not be read after {attempt} attempts.",
+                        jobId: jobId, httpStatusCode: status, innerException: bodyFailure);
+                }
+                await WaitAsync(backoff, deadline, mainToken, timeoutToken, callerToken).ConfigureAwait(false);
                 backoff = IncreaseDelay(backoff, _options.RetryMaxDelay);
                 continue;
             }
@@ -866,15 +914,29 @@ public sealed class SealForgeClient
         };
         var error = SanitizeText(response.Error, connection.ApiKey, idempotencyKey);
         var code = SanitizeText(response.ErrorCode, connection.ApiKey, idempotencyKey);
+        var retryAfterText = status == 429 ? GetRetryAfterHeaderText(response.RetryAfterValues, connection.ApiKey, idempotencyKey) : null;
+        TimeSpan? retryAfter = null;
+        if (status == 429 && TryParseRetryAfter(response.RetryAfterValues, out var parsedRetryAfter))
+            retryAfter = parsedRetryAfter;
+
         var builder = new StringBuilder();
         builder.Append("HTTP ").Append(status.ToString(CultureInfo.InvariantCulture));
         if (!string.IsNullOrEmpty(code)) builder.Append(" [").Append(code).Append(']');
         if (!string.IsNullOrEmpty(error)) builder.Append(": ").Append(error);
         else if (status == 401) builder.Append(": authentication failed.");
         else if (status == 403) builder.Append(": permission was denied.");
-        else builder.Append('.');
+        else if (status == 429) builder.Append(": rate limited.");
+        if (retryAfterText is not null)
+        {
+            if (builder.Length > 0 && builder[^1] != '.') builder.Append('.');
+            builder.Append(" Retry-After: ").Append(retryAfterText).Append('.');
+        }
+        else if (builder.Length == 0 || builder[^1] != '.')
+        {
+            builder.Append('.');
+        }
         if (jobId is not null) builder.Append(" (job ").Append(jobId.Value.ToString("D")).Append(").");
-        return new SealForgeException(kind, stage, builder.ToString(), jobId, status, code);
+        return new SealForgeException(kind, stage, builder.ToString(), jobId, status, code, retryAfter: retryAfter);
     }
 
     private async Task<CancelReport> AttemptCancelAsync(SealForgeConnection connection, Guid? jobId, string? lastStatus)
@@ -976,7 +1038,7 @@ public sealed class SealForgeClient
         }
         else if (submissionMayBeUnknown && stage == SealForgeStage.SubmitJob)
         {
-            message += " The submission result is unknown; the server may have received the request, and no automatic retry was performed.";
+            message += " The submission result is unknown; the server may have received the request.";
         }
         return new SealForgeException(kind, stage, message, jobId,
             cancelConfirmation: cancel.Confirmation, submissionOutcomeUnknown: submissionMayBeUnknown && jobId is null);
@@ -1067,6 +1129,30 @@ public sealed class SealForgeClient
             if (token.IsCancellationRequested) throw;
             return string.Empty;
         }
+    }
+
+    private static async Task<(string Body, Exception? Error)> ReadResponseBodyOrErrorAsync(
+        HttpContent content, int maxBytes, CancellationToken token)
+    {
+        try
+        {
+            return (await ReadBodyAsync(content, maxBytes, token).ConfigureAwait(false), null);
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex) when (ex is IOException or HttpRequestException or OperationCanceledException or ObjectDisposedException)
+        {
+            return (string.Empty, ex);
+        }
+    }
+
+    private static string? GetRetryAfterHeaderText(IReadOnlyList<string>? values, string apiKey, string? idempotencyKey)
+    {
+        if (values is null || values.Count != 1) return null;
+        var text = SanitizeText(values[0], apiKey, idempotencyKey);
+        return text.Length == 0 ? null : text;
     }
 
     private static JsonDocument ParseJson(string body, SealForgeStage stage, int status, Guid? jobId)
@@ -1268,10 +1354,6 @@ public sealed class SealForgeClient
         public string SafeReason { get; }
     }
 
-    private sealed class TransportFailureException : Exception
-    {
-        public TransportFailureException(Exception inner) : base("Transport failure.", inner) { }
-    }
 
     private sealed class SourceChangedDuringUploadException : IOException
     {

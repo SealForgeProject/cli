@@ -30,7 +30,7 @@ public sealed class CliApplication
         }
         catch (CliConfigurationException ex)
         {
-            WriteFailure(ex.Message, isSign, isConfigure);
+            WriteFailure(ex.Message, isSign, isConfigure, ex.ExistingConfigurationPreserved);
             return 2;
         }
         catch (CliLocalFileException ex)
@@ -117,12 +117,12 @@ public sealed class CliApplication
         _ => 4
     };
 
-    private void WriteFailure(string message, bool isSign, bool isConfigure)
+    private void WriteFailure(string message, bool isSign, bool isConfigure, bool appendConfigurationPreserved = true)
     {
         var summary = (message ?? string.Empty).ReplaceLineEndings(" ").Trim();
         if (isSign && !summary.Contains("original file", StringComparison.OrdinalIgnoreCase))
             summary += " The original file was not changed.";
-        if (isConfigure && !summary.Contains("preserved", StringComparison.OrdinalIgnoreCase))
+        if (isConfigure && appendConfigurationPreserved && !summary.Contains("preserved", StringComparison.OrdinalIgnoreCase))
             summary += " Existing configuration was preserved.";
         if (summary.Length == 0) summary = "Command failed.";
         _services.Console.Error.WriteLine("Error: " + summary);
@@ -285,22 +285,30 @@ Verification:
         {
             _services.ProfileStore.Save(profile);
         }
-        catch (Exception ex)
+        catch (Exception saveException)
         {
+            var rollbackSucceeded = false;
             try
             {
                 if (previousKey is not null)
                     _services.CredentialStore.Write(connection.BaseUri, previousKey);
                 else
                     _services.CredentialStore.Delete(connection.BaseUri);
+                rollbackSucceeded = true;
             }
             catch
             {
-                // Best effort rollback; the profile still points at the old settings.
+                rollbackSucceeded = false;
             }
-            if (ex is CliConfigurationException)
-                throw;
-            throw new CliConfigurationException("The profile could not be saved; existing configuration was preserved.");
+
+            if (!rollbackSucceeded)
+            {
+                throw new CliConfigurationException(
+                    "The profile could not be saved and the previous credential could not be restored. Verify the stored configuration before retrying.",
+                    saveException,
+                    existingConfigurationPreserved: false);
+            }
+            throw new CliConfigurationException("The profile could not be saved; existing configuration was preserved.", saveException);
         }
 
         var selectedName = string.IsNullOrWhiteSpace(selected.Name) ? selected.AssignmentId.ToString("D") : selected.Name;
@@ -327,9 +335,13 @@ Verification:
             {
                 operationLock = TargetOperationLock.Acquire(fullPath);
             }
-            catch (IOException ex)
+            catch (TargetLockBusyException ex)
             {
                 throw new CliLocalFileException("Another signing operation is already using this file; the original file was not changed.", ex);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                throw new CliLocalFileException("The signing lock could not be acquired; the original file was not changed.", ex);
             }
 
             try
@@ -364,8 +376,9 @@ Verification:
                     {
                         throw new CliLocalFileException("The input file changed while signing; the original file was not changed.");
                     }
-                    if (tempPath is null || !File.Exists(tempPath))
-                        throw new CliLocalFileException("The verified temporary download file is missing; the original file was not changed.");
+                    if (tempPath is null || !File.Exists(tempPath) || new FileInfo(tempPath).Length != result.OutputLength)
+                        throw new CliLocalFileException("The verified temporary download file is missing or incomplete; the original file was not changed.");
+                    token.ThrowIfCancellationRequested();
                     try
                     {
                         File.Move(tempPath, fullPath, overwrite: true);
@@ -383,7 +396,14 @@ Verification:
                 signEvent => WriteSignEvent(signEvent),
                 cancellationToken).ConfigureAwait(false);
 
-            _services.Console.Out.WriteLine($"Signed \"{fullPath}\" (job {result.JobId:D}).");
+            try
+            {
+                _services.Console.Out.WriteLine($"Signed \"{fullPath}\" (job {result.JobId:D}).");
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ObjectDisposedException)
+            {
+                throw new CliLocalFileException("The signed output replaced the original file, but writing the success message failed.", ex);
+            }
             return 0;
 
             async ValueTask<Stream> OpenDownloadStreamAsync(CancellationToken token)

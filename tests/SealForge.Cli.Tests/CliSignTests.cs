@@ -681,6 +681,35 @@ public class CliSignTests
         Assert.Contains("PendingApproval - waiting for administrator approval", ctx.Console.OutWriter.ToString());
     }
 
+    [Fact]
+    public async Task Sign_OutputFailureAfterReplacement_DoesNotClaimFileWasUnchanged()
+    {
+        using var ctx = new CliTestContext((request, _) => SuccessFlow(request));
+        ctx.ConfigureEnvironment();
+        var path = ctx.CreateFile("MyApp.exe", Original);
+        ctx.Console.OutOverride = new ThrowOnSuccessWriter();
+
+        var exit = await ctx.App.RunAsync(new[] { "sign", path, "--in-place" });
+        Assert.Equal(6, exit);
+        Assert.Equal(Signed, File.ReadAllBytes(path));
+        var err = ctx.Console.ErrorWriter.ToString();
+        Assert.DoesNotContain("was not changed", err, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("replaced the original file", err, StringComparison.OrdinalIgnoreCase);
+        AssertNoTempFiles(ctx, path);
+    }
+
+    private sealed class ThrowOnSuccessWriter : TextWriter
+    {
+        public override Encoding Encoding => Encoding.UTF8;
+        public override void Write(char value) { }
+        public override void Write(string? value) { }
+        public override void WriteLine(string? value)
+        {
+            if (value is not null && value.StartsWith("Signed \"", StringComparison.Ordinal))
+                throw new IOException("console output unavailable");
+        }
+    }
+
     private static int CountOccurrences(string text, string value)
     {
         var count = 0;
