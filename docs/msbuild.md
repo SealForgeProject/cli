@@ -35,6 +35,25 @@ When signing is enabled, a packaging target must have an explicit dependency on 
 
 `SealForgePackageArtifact` in [SampleConsumer](../samples/msbuild/SampleConsumer/SampleConsumer.csproj) is only the sample consumer's packaging target; it is not present in consumer projects. The shared targets file does not depend on that target name or force the sample's cache onto a consumer that replaces its own `Exec` command.
 
+After `SealForgeSignArtifact` succeeds, it leaves one expected SHA-256 value in `_SealForgeExpectedOutputHash`: the verified new output hash, or the recorded state output hash for an existing or restored signed copy. In the consumer's own packaging target, place the final check immediately before the `Copy` that packages the artifact:
+
+```xml
+<Target Name="PackageMyApp"
+        AfterTargets="Build"
+        DependsOnTargets="SealForgeSignArtifact">
+  <MakeDir Directories="$(MyPackageDir)" />
+  <GetFileHash Condition="'$(SealForgeEnabled)' == 'true' and Exists('$(TargetPath)')"
+               Files="$(TargetPath)" Algorithm="SHA256">
+    <Output TaskParameter="Hash" PropertyName="_SealForgePackagedHash" />
+  </GetFileHash>
+  <Error Condition="'$(SealForgeEnabled)' == 'true' and ('$(_SealForgeExpectedOutputHash)' == '' or !Exists('$(TargetPath)') or '$(_SealForgePackagedHash)' != '$(_SealForgeExpectedOutputHash)')"
+         Text="The artifact changed after SealForge signing; refusing to package it." />
+  <Copy SourceFiles="$(TargetPath)" DestinationFolder="$(MyPackageDir)" />
+</Target>
+```
+
+If this check fails, do not package the artifact, update the signing state, or start another signing job; clean or rebuild the project instead. A project that calls `SealForgeCommand` directly with `Exec` does not need this sample cache or final hash-check pattern.
+
 ## Signing state and verification
 
 When enabled, the sample target records:
@@ -53,6 +72,7 @@ Behavior:
 - An unchanged input and verified context restore the recorded signed output without opening another job. The stored signed copy is hashed and must match the recorded output before it is copied or reused.
 - A changed input signs the new clean build output.
 - A changed context with a clean unsigned input signs it under the new context; a context change encountered while the output itself is still the previously signed bytes stops the build instead of blindly re-signing.
+- Immediately before packaging, the sample consumer hashes `$(TargetPath)` again and requires it to match the expected signed output hash. A file changed after signing, including by an early `SealForgeBeforeTargets` hook such as `CopyFilesToOutputDirectory` overwritten before packaging, stops the build without copying it, updating state, or starting another job.
 - A malformed state, a missing or corrupt signed copy, or a pending previous attempt stops the build before packaging.
 - A definite pre-submission failure (CLI exit code 2) removes the pending marker and allows a retry after fixing the error.
 - If a previous signing call may have reached the server, its pending state is never retried automatically just because the input is unchanged. The build reports any known `jobId` and tells you to check that job on the server before retrying. After resolving that job, clean the project outputs or delete `sealforge-sign.state` and rebuild to start a new job. Do not resubmit the unchanged input blindly.

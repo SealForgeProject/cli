@@ -11,18 +11,20 @@ Signing has two phases: first-time configuration and daily signing. If `configur
 Install the tool from an approved NuGet configuration. Keep an existing tool manifest, add `SealForge.Cli` with `--version 1.1.0` only when it is missing, and restore it when already registered. Use the approved NuGet configuration for both install and restore:
 
 ```powershell
+$NuGetConfig = 'C:\path\to\approved\NuGet.Config'
 $manifest = '.config/dotnet-tools.json'
 if (-not (Test-Path $manifest) -and (Test-Path 'dotnet-tools.json')) {
     $manifest = 'dotnet-tools.json'
 }
 if (-not (Test-Path $manifest)) {
     dotnet new tool-manifest --output .config
+    if ($LASTEXITCODE -ne 0) { throw 'SealForge tool manifest creation failed; sign was not run.' }
 }
 $registered = (Get-Content $manifest -Raw | ConvertFrom-Json).tools.PSObject.Properties.Name -contains 'SealForge.Cli'
 if ($registered) {
-    dotnet tool restore --configfile <approved-NuGet.Config>
+    dotnet tool restore --configfile "$NuGetConfig"
 } else {
-    dotnet tool install SealForge.Cli --local --version 1.1.0 --configfile <approved-NuGet.Config>
+    dotnet tool install SealForge.Cli --local --version 1.1.0 --configfile "$NuGetConfig"
 }
 if ($LASTEXITCODE -ne 0) { throw 'SealForge tool setup failed; sign was not run.' }
 dotnet tool run sealforge configure
@@ -36,7 +38,9 @@ if ($LASTEXITCODE -ne 0) { throw 'SealForge configure failed; sign was not run.'
 Restore an already registered local tool from the approved NuGet configuration, then sign:
 
 ```powershell
-dotnet tool restore --configfile <approved-NuGet.Config>
+$NuGetConfig = 'C:\path\to\approved\NuGet.Config'
+dotnet tool restore --configfile "$NuGetConfig"
+if ($LASTEXITCODE -ne 0) { throw 'SealForge tool restore failed; sign was not run.' }
 dotnet tool run sealforge sign "MyApp.exe" --in-place
 ```
 

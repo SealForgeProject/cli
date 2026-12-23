@@ -12,17 +12,26 @@
 
   <!--
     Example downstream packaging step. It runs after Build and has an explicit
-    dependency on SealForgeSignArtifact, so packaging cannot copy the artifact
-    unless signing completed and the verified signed output is in place. A wrong
-    SealForgeBeforeTargets value cannot let an unsigned package through. If
-    signing fails, MSBuild stops and this step does not run. If SealForgeEnabled
-    is false, it packages the unsigned build.
+    dependency on SealForgeSignArtifact, so signing completes first and leaves
+    one expected signed-output SHA-256 value. The hash check immediately before
+    Copy refuses to package the output if Build wrote a different file after
+    signing, for example when SealForgeBeforeTargets points at an early target
+    such as CopyFilesToOutputDirectory. A failure never packages the file, never
+    updates the signing state, and never starts another signing job. Projects
+    that call SealForgeCommand directly with Exec do not need this sample cache
+    or hash check. If SealForgeEnabled is false, packaging copies the unsigned
+    build; design-time and outer multi-target builds keep their existing skip.
   -->
   <Target Name="SealForgePackageArtifact"
           AfterTargets="Build"
           DependsOnTargets="SealForgeSignArtifact"
           Condition="'$(DesignTimeBuild)' != 'true' and '$(BuildingProject)' == 'true' and '$(TargetPath)' != '' and ('$(TargetFrameworks)' == '' or '$(TargetFramework)' != '')">
     <MakeDir Directories="$(SealForgePackageDir)" />
+    <GetFileHash Condition="'$(SealForgeEnabled)' == 'true' and Exists('$(TargetPath)')" Files="$(TargetPath)" Algorithm="SHA256">
+      <Output TaskParameter="Hash" PropertyName="_SealForgePackagedHash" />
+    </GetFileHash>
+    <Error Condition="'$(SealForgeEnabled)' == 'true' and ('$(_SealForgeExpectedOutputHash)' == '' or !Exists('$(TargetPath)') or '$(_SealForgePackagedHash)' != '$(_SealForgeExpectedOutputHash)')"
+           Text="The artifact at $(TargetPath) changed after SealForge signing or does not match the verified signed output SHA-256; refusing to copy it to the package. Clean or rebuild the project and sign again." />
     <Copy SourceFiles="$(TargetPath)" DestinationFolder="$(SealForgePackageDir)" />
   </Target>
 </Project>

@@ -30,18 +30,20 @@ if ($LASTEXITCODE -ne 0) { throw 'SealForge configure failed; sign was not run.'
 Local .NET tool from an approved NuGet configuration. Keep an existing tool manifest, add `SealForge.Cli` with `--version 1.1.0` only when it is missing, and restore it when already registered. Use the approved NuGet configuration for both install and restore:
 
 ```powershell
+$NuGetConfig = 'C:\path\to\approved\NuGet.Config'
 $manifest = '.config/dotnet-tools.json'
 if (-not (Test-Path $manifest) -and (Test-Path 'dotnet-tools.json')) {
     $manifest = 'dotnet-tools.json'
 }
 if (-not (Test-Path $manifest)) {
     dotnet new tool-manifest --output .config
+    if ($LASTEXITCODE -ne 0) { throw 'SealForge tool manifest creation failed; sign was not run.' }
 }
 $registered = (Get-Content $manifest -Raw | ConvertFrom-Json).tools.PSObject.Properties.Name -contains 'SealForge.Cli'
 if ($registered) {
-    dotnet tool restore --configfile <approved-NuGet.Config>
+    dotnet tool restore --configfile "$NuGetConfig"
 } else {
-    dotnet tool install SealForge.Cli --local --version 1.1.0 --configfile <approved-NuGet.Config>
+    dotnet tool install SealForge.Cli --local --version 1.1.0 --configfile "$NuGetConfig"
 }
 if ($LASTEXITCODE -ne 0) { throw 'SealForge tool setup failed; sign was not run.' }
 dotnet tool run sealforge configure
@@ -61,7 +63,9 @@ Standalone EXE:
 Local .NET tool:
 
 ```powershell
-dotnet tool restore --configfile <approved-NuGet.Config>
+$NuGetConfig = 'C:\path\to\approved\NuGet.Config'
+dotnet tool restore --configfile "$NuGetConfig"
+if ($LASTEXITCODE -ne 0) { throw 'SealForge tool restore failed; sign was not run.' }
 dotnet tool run sealforge sign "MyApp.exe" --in-place
 ```
 
@@ -71,9 +75,13 @@ Use a .NET SDK compatible with [`global.json`](global.json), then build, test, a
 
 ```powershell
 dotnet restore SealForge.sln
+if ($LASTEXITCODE -ne 0) { throw 'dotnet restore failed.' }
 dotnet build SealForge.sln -c Release --no-restore
+if ($LASTEXITCODE -ne 0) { throw 'dotnet build failed.' }
 dotnet test SealForge.sln -c Release --no-build
+if ($LASTEXITCODE -ne 0) { throw 'dotnet test failed.' }
 pwsh ./scripts/build-release.ps1 -Version 1.1.0
+if ($LASTEXITCODE -ne 0) { throw 'Release build failed.' }
 ```
 
 Outputs:

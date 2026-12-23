@@ -13,9 +13,13 @@ Use the SDK selected by `global.json`:
 
 ```powershell
 dotnet --info
+if ($LASTEXITCODE -ne 0) { throw 'dotnet SDK check failed.' }
 dotnet restore SealForge.sln
+if ($LASTEXITCODE -ne 0) { throw 'dotnet restore failed.' }
 dotnet build SealForge.sln -c Release --no-restore
+if ($LASTEXITCODE -ne 0) { throw 'dotnet build failed.' }
 dotnet test SealForge.sln -c Release --no-build
+if ($LASTEXITCODE -ne 0) { throw 'dotnet test failed.' }
 ```
 
 ## Produce both distributions
@@ -23,14 +27,15 @@ dotnet test SealForge.sln -c Release --no-build
 Pass one version to the release build script:
 
 ```powershell
-pwsh ./scripts/build-release.ps1 -Version <version>
+pwsh ./scripts/build-release.ps1 -Version 1.1.0
+if ($LASTEXITCODE -ne 0) { throw 'Release build failed.' }
 ```
 
 Equivalent commands:
 
 ```powershell
 $project = 'src/SealForge.Cli/SealForge.Cli.csproj'
-$version = '<version>'
+$version = '1.1.0'
 dotnet pack $project -c Release -p:Version=$version -o artifacts/tool
 if ($LASTEXITCODE -ne 0) { throw 'Tool paketi üretilemedi.' }
 dotnet publish $project -c Release -r win-x64 --self-contained true -p:Version=$version -p:PackAsTool=false -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=embedded -o artifacts/win-x64
@@ -39,7 +44,7 @@ if ($LASTEXITCODE -ne 0) { throw 'Windows EXE üretilemedi.' }
 
 Outputs:
 
-- `artifacts/tool/SealForge.Cli.<version>.nupkg` — tool package with `SealForge.Client.dll` in its payload
+- `artifacts/tool/SealForge.Cli.1.1.0.nupkg` — tool package with `SealForge.Client.dll` in its payload
 - `artifacts/win-x64/sealforge.exe` — self-contained single-file Windows x64 executable
 
 The Windows EXE does not require a .NET installation on the target machine. The tool package targets `net10.0` and requires the .NET 10 runtime.
@@ -50,26 +55,27 @@ Keep an existing manifest and use an approved NuGet configuration and the versio
 
 ```powershell
 $version = '1.1.0'
-$nugetConfig = '<approved-NuGet.Config>'
+$NuGetConfig = 'C:\path\to\approved\NuGet.Config'
 $manifest = '.config/dotnet-tools.json'
 if (-not (Test-Path $manifest) -and (Test-Path 'dotnet-tools.json')) {
     $manifest = 'dotnet-tools.json'
 }
 if (-not (Test-Path $manifest)) {
     dotnet new tool-manifest --output .config
+    if ($LASTEXITCODE -ne 0) { throw 'SealForge tool manifest creation failed; sign was not run.' }
 }
 $registered = (Get-Content $manifest -Raw | ConvertFrom-Json).tools.PSObject.Properties.Name -contains 'SealForge.Cli'
 if ($registered) {
-    dotnet tool restore --configfile $nugetConfig
+    dotnet tool restore --configfile "$NuGetConfig"
 } else {
-    dotnet tool install SealForge.Cli --local --version $version --configfile $nugetConfig
+    dotnet tool install SealForge.Cli --local --version $version --configfile "$NuGetConfig"
 }
 if ($LASTEXITCODE -ne 0) { throw 'SealForge tool setup failed; sign was not run.' }
 dotnet tool run sealforge configure
 if ($LASTEXITCODE -ne 0) { throw 'SealForge configure failed; sign was not run.' }
 ```
 
-`dotnet new tool-manifest` is needed only when the consumer has no manifest. `configure` is needed only for first use or after changing the Windows account or server; do not continue to signing when `configure` fails. In daily builds, use `dotnet tool restore --configfile $nugetConfig` for an already registered tool and then `dotnet tool run sealforge sign <artifact> --in-place`. Do not put an API key in the manifest or package source configuration.
+`dotnet new tool-manifest` is needed only when the consumer has no manifest. `configure` is needed only for first use or after changing the Windows account or server; do not continue to signing when `configure` fails. In daily builds, use `dotnet tool restore --configfile "$NuGetConfig"` for an already registered tool, check `$LASTEXITCODE`, and only then run `dotnet tool run sealforge sign <artifact> --in-place`. Do not put an API key in the manifest or package source configuration.
 
 ## Package README
 

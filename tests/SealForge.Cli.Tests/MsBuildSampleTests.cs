@@ -121,15 +121,17 @@ public class MsBuildSampleTests
         bool noRestore = false,
         string? version = null,
         string? beforeTargets = null,
+        string? packageDir = null,
         IEnumerable<string>? extraArguments = null)
     {
         var project = Path.Combine(repoRoot, "samples", "msbuild", "SampleConsumer", "SampleConsumer.csproj");
+        var effectivePackageDir = packageDir ?? Path.Combine(root, "pkg");
         var args = new List<string>
         {
             "build", project, "-c", "Release", "--nologo", "-v", "quiet",
             $"-p:BaseOutputPath={Path.Combine(root, "out")}{Path.DirectorySeparatorChar}",
             $"-p:BaseIntermediateOutputPath={Path.Combine(root, "obj")}{Path.DirectorySeparatorChar}",
-            $"-p:SealForgePackageDir={Path.Combine(root, "pkg")}{Path.DirectorySeparatorChar}",
+            $"-p:SealForgePackageDir={effectivePackageDir}{Path.DirectorySeparatorChar}",
             $"-p:SealForgeExe={script}"
         };
         if (noRestore) args.Add("--no-restore");
@@ -339,6 +341,31 @@ public class MsBuildSampleTests
             Assert.True(File.Exists(typoPackage));
             Assert.Contains("SIGNED-MARKER", Encoding.Latin1.GetString(await File.ReadAllBytesAsync(typoPackage)));
             Assert.Single(await File.ReadAllLinesAsync(typoLog));
+
+            // An early signing hook can finish before the build writes a new artifact;
+            // packaging must reject that changed file instead of copying or re-signing it.
+            var earlyRoot = Path.Combine(root, "early");
+            Directory.CreateDirectory(earlyRoot);
+            var earlyLog = Path.Combine(earlyRoot, "calls.log");
+            var earlyEnv = SigningEnvironment(keyFile, earlyLog);
+            var earlyFirst = await RunDotnetAsync(BuildArgs(repoRoot, earlyRoot, script, enabled: true), repoRoot, earlyEnv);
+            Assert.True(earlyFirst.ExitCode == 0, earlyFirst.StdOut + earlyFirst.StdErr);
+            Assert.Single(await File.ReadAllLinesAsync(earlyLog));
+            var earlyStatePath = FindSingleStateFile(earlyRoot);
+            var earlyFirstState = await File.ReadAllTextAsync(earlyStatePath);
+
+            var earlyPackageDir = Path.Combine(earlyRoot, "empty-pkg");
+            Directory.CreateDirectory(earlyPackageDir);
+            var earlySecond = await RunDotnetAsync(
+                BuildArgs(repoRoot, earlyRoot, script, enabled: true, noRestore: true, version: "8.8.8-early",
+                    beforeTargets: "CopyFilesToOutputDirectory", packageDir: earlyPackageDir),
+                repoRoot,
+                earlyEnv);
+            Assert.NotEqual(0, earlySecond.ExitCode);
+            Assert.Contains("does not match the verified signed output SHA-256", earlySecond.StdOut + earlySecond.StdErr, StringComparison.OrdinalIgnoreCase);
+            Assert.Empty(Directory.GetFiles(earlyPackageDir));
+            Assert.Equal(earlyFirstState, await File.ReadAllTextAsync(earlyStatePath));
+            Assert.Single(await File.ReadAllLinesAsync(earlyLog));
 
             // Disabled signing skips the target; packaging still copies the unsigned output.
             var disabledRoot = Path.Combine(root, "disabled");

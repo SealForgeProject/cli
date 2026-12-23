@@ -49,7 +49,7 @@
       <_SealForgeEnvUrl>$([System.Environment]::GetEnvironmentVariable('SEALFORGE_URL'))</_SealForgeEnvUrl>
       <_SealForgeEnvAssignment>$([System.Environment]::GetEnvironmentVariable('SEALFORGE_ASSIGNMENT_ID'))</_SealForgeEnvAssignment>
       <_SealForgeEnvKeyFile>$([System.Environment]::GetEnvironmentVariable('SEALFORGE_API_KEY_FILE'))</_SealForgeEnvKeyFile>
-      <_SealForgeUrlShapeOk>$([System.Text.RegularExpressions.Regex]::IsMatch('$(_SealForgeEnvUrl)', '(?i)^https://([A-Za-z0-9._-]+|\[[0-9A-Fa-f:.]+\])(:[0-9]{1,4})?(/[A-Za-z0-9._~%!()*+,;=:@/-]*)?$'))</_SealForgeUrlShapeOk>
+      <_SealForgeUrlShapeOk>$([System.Text.RegularExpressions.Regex]::IsMatch('$(_SealForgeEnvUrl)', '(?i)^https://([A-Za-z0-9._-]+|\[[0-9A-Fa-f:.]+\])(:[0-9]{1,5})?(/[A-Za-z0-9._~%!()*+,;=:@/-]*)?$'))</_SealForgeUrlShapeOk>
       <_SealForgeAssignmentShapeOk>$([System.Text.RegularExpressions.Regex]::IsMatch('$(_SealForgeEnvAssignment)', '^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$'))</_SealForgeAssignmentShapeOk>
       <_SealForgeUrlScheme Condition="'$(_SealForgeUrlShapeOk)' == 'true'">$([System.Uri]::new('$(_SealForgeEnvUrl)').Scheme.ToLowerInvariant())</_SealForgeUrlScheme>
       <_SealForgeUrlAuthority Condition="'$(_SealForgeUrlShapeOk)' == 'true'">$([System.Uri]::new('$(_SealForgeEnvUrl)').Authority)</_SealForgeUrlAuthority>
@@ -178,5 +178,9 @@
     </PropertyGroup>
     <Error Condition="'$(_SealForgeAlreadySigned)' != 'true' and '$(_SealForgeStateRecorded)' != 'True'"
            Text="SealForge signing state could not be verified after signing. Do not package this output." />
+    <PropertyGroup>
+      <_SealForgeExpectedOutputHash Condition="'$(_SealForgeAlreadySigned)' == 'true'">$(_SealForgeStateOkOutput)</_SealForgeExpectedOutputHash>
+      <_SealForgeExpectedOutputHash Condition="'$(_SealForgeAlreadySigned)' != 'true'">$(_SealForgeOutputHash)</_SealForgeExpectedOutputHash>
+    </PropertyGroup>
   </Target>
 </Project>
