@@ -56,6 +56,19 @@ On user cancellation or total timeout, an active known job gets at most one canc
 
 The single timeout budget starts before the permission request and covers upload, polling, waits, download, and local verification and replacement. The default is `00:15:00`. A wait that cannot fit in the remaining budget fails with timeout behavior.
 
+## Exit codes
+
+| Code | Meaning |
+|---:|---|
+| 0 | Verified signed output replaced the input |
+| 2 | Usage or configuration error |
+| 3 | Authentication or permission error |
+| 4 | API/transport error or ambiguous submission |
+| 5 | Job failed, rejected, cancelled, or expired |
+| 6 | Integrity or local file error; can also occur after a successful replacement when confirmation output fails |
+| 7 | Timeout |
+| 130 | User cancellation |
+
 ## NUPKG inner signing
 
 - No selector: package-only signing; neither selector field is sent.

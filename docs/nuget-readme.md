@@ -8,7 +8,7 @@ Signing has two phases: first-time configuration and daily signing. If `configur
 
 ### First-time setup
 
-Install the tool from an approved NuGet configuration. Keep an existing tool manifest, add `SealForge.Cli` with `--version 1.1.0` only when it is missing, and restore it when already registered. Use the approved NuGet configuration for both install and restore:
+Install the tool from an approved NuGet configuration. Keep an existing tool manifest, install `SealForge.Cli` only when it is missing, and restore it when already registered. Use the approved NuGet configuration for both install and restore:
 
 ```powershell
 $NuGetConfig = 'C:\path\to\approved\NuGet.Config'
@@ -24,7 +24,7 @@ $registered = (Get-Content $manifest -Raw | ConvertFrom-Json).tools.PSObject.Pro
 if ($registered) {
     dotnet tool restore --configfile "$NuGetConfig"
 } else {
-    dotnet tool install SealForge.Cli --local --version 1.1.0 --configfile "$NuGetConfig"
+    dotnet tool install SealForge.Cli --local --configfile "$NuGetConfig"
 }
 if ($LASTEXITCODE -ne 0) { throw 'SealForge tool setup failed; sign was not run.' }
 dotnet tool run sealforge configure
