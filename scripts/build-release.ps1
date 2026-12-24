@@ -11,17 +11,36 @@ Push-Location $repoRoot
 try {
     $project = 'src/SealForge.Cli/SealForge.Cli.csproj'
     $version = $Version
-    $toolOutput = 'artifacts/tool'
-    $winOutput = 'artifacts/win-x64'
+    $artifactsRoot = 'artifacts'
+    $toolOutput = "$artifactsRoot/tool"
+    $targets = @(
+        @{ Rid = 'win-x64';     File = 'sealforge.exe' },
+        @{ Rid = 'linux-x64';   File = 'sealforge' },
+        @{ Rid = 'linux-arm64'; File = 'sealforge' },
+        @{ Rid = 'osx-arm64';   File = 'sealforge' }
+    )
 
-    if (Test-Path $toolOutput) { Remove-Item -Recurse -Force $toolOutput }
-    if (Test-Path $winOutput) { Remove-Item -Recurse -Force $winOutput }
+    if (Test-Path $artifactsRoot) { Remove-Item -Recurse -Force $artifactsRoot }
 
     dotnet pack $project -c Release "-p:Version=$version" -o $toolOutput
     if ($LASTEXITCODE -ne 0) { throw 'Tool paketi üretilemedi.' }
 
-    dotnet publish $project -c Release -r win-x64 --self-contained true "-p:Version=$version" -p:PackAsTool=false -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=embedded -o $winOutput
-    if ($LASTEXITCODE -ne 0) { throw 'Windows EXE üretilemedi.' }
+    foreach ($target in $targets) {
+        $output = "$artifactsRoot/$($target.Rid)"
+        dotnet publish $project -c Release -r $target.Rid --self-contained true "-p:Version=$version" -p:PackAsTool=false -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=embedded -o $output
+        if ($LASTEXITCODE -ne 0) { throw "Standalone build failed for $($target.Rid)." }
+        if (-not (Test-Path "$output/$($target.File)")) { throw "Standalone output missing for $($target.Rid)." }
+    }
+
+    $entries = @("tool/SealForge.Cli.$version.nupkg")
+    foreach ($target in $targets) { $entries += "$($target.Rid)/$($target.File)" }
+    $lines = foreach ($entry in $entries) {
+        $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath "$artifactsRoot/$entry").Hash.ToLowerInvariant()
+        "$hash  $entry"
+    }
+    [System.IO.File]::WriteAllText(
+        (Join-Path $repoRoot "$artifactsRoot/SHA256SUMS.txt"),
+        (($lines -join "`n") + "`n"))
 }
 finally {
     Pop-Location

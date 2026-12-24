@@ -1,11 +1,11 @@
 # Build and distribution
 
-The repository produces two distributions from the same source and version:
+The repository produces the following distributions from the same source and one version value:
 
 1. `SealForge.Cli` local/global .NET tool package (`sealforge` command)
-2. Standalone self-contained Windows x64 single-file executable (`sealforge.exe`)
+2. Self-contained single-file executables for Windows x64 (`sealforge.exe`), Linux x64, Linux ARM64, and macOS ARM64 (`sealforge`)
 
-Both use the same entry point, help, version output, configuration rules, commands, and exit codes. `SealForge.Client` is a project reference carried inside the tool package.
+All of them use the same entry point, help, version output, configuration rules, commands, and exit codes. `SealForge.Client` is a project reference carried inside the tool package.
 
 ## Build from a checkout
 
@@ -22,7 +22,7 @@ dotnet test SealForge.sln -c Release --no-build
 if ($LASTEXITCODE -ne 0) { throw 'dotnet test failed.' }
 ```
 
-## Produce both distributions
+## Produce all distributions
 
 Pass one version to the release build script:
 
@@ -38,16 +38,19 @@ $project = 'src/SealForge.Cli/SealForge.Cli.csproj'
 $version = '1.1.0'
 dotnet pack $project -c Release -p:Version=$version -o artifacts/tool
 if ($LASTEXITCODE -ne 0) { throw 'Tool paketi üretilemedi.' }
-dotnet publish $project -c Release -r win-x64 --self-contained true -p:Version=$version -p:PackAsTool=false -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=embedded -o artifacts/win-x64
-if ($LASTEXITCODE -ne 0) { throw 'Windows EXE üretilemedi.' }
+foreach ($rid in 'win-x64', 'linux-x64', 'linux-arm64', 'osx-arm64') {
+    dotnet publish $project -c Release -r $rid --self-contained true -p:Version=$version -p:PackAsTool=false -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=embedded -o "artifacts/$rid"
+    if ($LASTEXITCODE -ne 0) { throw "Standalone build failed for $rid." }
+}
 ```
 
 Outputs:
 
 - `artifacts/tool/SealForge.Cli.1.1.0.nupkg` — tool package with `SealForge.Client.dll` in its payload
-- `artifacts/win-x64/sealforge.exe` — self-contained single-file Windows x64 executable
+- `artifacts/win-x64/sealforge.exe`, `artifacts/linux-x64/sealforge`, `artifacts/linux-arm64/sealforge`, `artifacts/osx-arm64/sealforge` — self-contained single-file executables
+- `artifacts/SHA256SUMS.txt` — checksums for all of the above (written by the script)
 
-The Windows EXE does not require a .NET installation on the target machine. The tool package targets `net10.0` and requires the .NET 10 runtime.
+The executables do not require a .NET installation on the target machine. The tool package targets `net10.0` and requires the .NET 10 runtime.
 
 ## Install the local tool from a trusted feed
 
