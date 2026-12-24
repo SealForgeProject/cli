@@ -1,0 +1,109 @@
+# Release and CI
+
+The repository builds one version value into a NuGet tool package and four
+self-contained single-file executables (see
+[Build and distribution](build-and-release.md) for the local commands).
+
+## Continuous integration
+
+`.github/workflows/ci.yml` runs on pushes to `main`, on pull requests, and as a
+called workflow from the release pipeline:
+
+- `dotnet restore SealForge.sln`
+- `dotnet build SealForge.sln -c Release --no-restore`
+- `dotnet test SealForge.sln -c Release --no-build`
+
+The matrix runs on `ubuntu-latest` and `windows-latest` with the SDK pinned in
+`global.json`. CI holds no secrets and never publishes.
+
+## Tag-triggered release
+
+`.github/workflows/release.yml` runs when a tag matching `v*` is pushed:
+
+1. `test` calls the CI workflow.
+2. `build` validates the tag (strict `vMAJOR.MINOR.PATCH` with an optional
+   prerelease suffix, and the tagged commit must be reachable from `main`),
+   runs `pwsh ./scripts/build-release.ps1 -Version <version>`, and uploads
+   `artifacts/` (tool package, four executables, `SHA256SUMS.txt`).
+3. `publish-nuget` uses the `release` environment and exchanges a GitHub OIDC
+   token for a short-lived NuGet API key through `NuGet/login@v1`, then pushes
+   `SealForge.Cli.<version>.nupkg` to nuget.org with `--skip-duplicate`.
+4. `publish-release` creates the GitHub Release for the tag and uploads the
+   package, the four executables, and `SHA256SUMS.txt`.
+
+The release workflows only run in `SealForgeProject/sealforge-cli`. Re-running a
+failed job is safe: an already published NuGet version is skipped instead of
+overwritten (NuGet versions are immutable once published), and release assets
+are replaced with `--clobber`.
+
+Release with:
+
+```bash
+git tag v1.1.0
+git push origin v1.1.0
+```
+
+## NuGet trusted publishing policy
+
+Create the policy once on nuget.org under the `SealForgeProject` account
+(Trusted Publishing → Add policy):
+
+- Repository owner: `SealForgeProject`
+- Repository: `sealforge-cli`
+- Workflow file: `release.yml`
+- Environment: `release`
+
+No NuGet API key is stored in the repository. A new policy stays provisional
+for about seven days until the first successful publish binds it to the
+repository. The temporary key returned by `NuGet/login` expires in about an hour
+and is valid for one exchange only, so it must be requested immediately before
+`dotnet nuget push`.
+
+## GitHub settings
+
+Mirrored from `SealForgeProject/sealforge` where the plan allows it:
+
+- Dependabot alerts and security updates enabled; `.github/dependabot.yml` covers
+  `nuget` and `github-actions` on a weekly schedule.
+- `.github/rulesets/protect-main.json` and
+  `.github/rulesets/protect-release-tags.json` hold the branch and tag rulesets.
+- The `release` environment is limited to tags matching `v*`.
+
+Apply the rulesets when the repository is public or on a plan with rulesets
+(GitHub Free only offers rulesets for public repositories):
+
+```bash
+gh api -X POST repos/SealForgeProject/sealforge-cli/rulesets \
+  --input .github/rulesets/protect-main.json
+gh api -X POST repos/SealForgeProject/sealforge-cli/rulesets \
+  --input .github/rulesets/protect-release-tags.json
+```
+
+Still unavailable on a private repository with GitHub Free:
+
+- rulesets on branches and tags;
+- required reviewers on the `release` environment;
+- secret scanning, secret scanning push protection, and code scanning.
+
+The `release` environment protection rule currently restricts deployments to
+`v*` tags only; there is no manual approval gate until required reviewers are
+available. Enable secret scanning and push protection as soon as those features
+are available. Never store a NuGet API key, signing key, or SealForge API key as
+a repository secret.
+
+## Artifacts and platform notes
+
+- `artifacts/tool/SealForge.Cli.<version>.nupkg` — tool package (requires the
+  .NET 10 runtime).
+- `artifacts/win-x64/sealforge.exe`, `artifacts/linux-x64/sealforge`,
+  `artifacts/linux-arm64/sealforge`, `artifacts/osx-arm64/sealforge` —
+  self-contained single-file executables with no runtime prerequisite.
+- `artifacts/SHA256SUMS.txt` — SHA-256 checksums with paths relative to
+  `artifacts/`; verify with `sha256sum -c SHA256SUMS.txt` on Linux/macOS or
+  `Get-FileHash` on Windows.
+
+The current distributions are unsigned: Windows shows SmartScreen prompts for
+unsigned downloads, and macOS quarantines downloaded binaries until the
+quarantine attribute is removed (`xattr -d com.apple.quarantine ./sealforge`).
+`configure` remains Windows-only everywhere; on Linux and macOS use the three
+`SEALFORGE_*` environment variables described in [Configuration](configuration.md).

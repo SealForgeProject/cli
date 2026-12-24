@@ -6,7 +6,7 @@
 # SealForge CLI
 
 [![.NET 10](https://img.shields.io/badge/.NET-10-512BD4?logo=dotnet&logoColor=white)](https://dotnet.microsoft.com/download/dotnet/10.0)
-[![Platform](https://img.shields.io/badge/platform-Windows%20x64%20%7C%20.NET%20tool-2f6f4f)](#requirements)
+[![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS-2f6f4f)](#requirements)
 
 [SealForge](https://getsealforge.com) · [Technical docs](https://github.com/SealForgeProject/sealforge/blob/main/docs/README.md) · [Configuration](docs/configuration.md) · [MSBuild](docs/msbuild.md) · [Jenkins](docs/jenkins.md)
 
@@ -55,7 +55,7 @@ dotnet tool run sealforge sign "MyApp.exe" --in-place
 
 ## Requirements
 
-- **Standalone EXE:** Windows x64; no .NET installation required.
+- **Standalone builds:** self-contained single-file executables for Windows x64, Linux x64, Linux ARM64, and macOS ARM64; no .NET installation required.
 - **Local or global .NET tool:** .NET 10 runtime/SDK; command `sealforge`.
 - **Server:** compatible SealForge server at an HTTPS root URL. The client appends `/api/v1` once and keeps TLS validation enabled.
 - **API client:** `submit`, `status`, and `download` scopes plus an explicit non-zero signing permission UUID (`assignmentId`).
@@ -66,6 +66,7 @@ dotnet tool run sealforge sign "MyApp.exe" --in-place
 - [Configuration](docs/configuration.md): profile, environment variables, and credential rules
 - [Signing flow](docs/signing-flow.md): retries, statuses, verification, file safety, and exit codes
 - [Build and distribution](docs/build-and-release.md): build from source, release packaging, and tool installation
+- [Release and CI](docs/release.md): CI, tag-triggered release, NuGet trusted publishing, and repository settings
 - [MSBuild integration](docs/msbuild.md): targets, state, and packaging guard
 - [Jenkins CI](docs/jenkins.md): Jenkins samples and release binding
 - [MSBuild sample](samples/msbuild/Directory.Build.targets), [sample consumer](samples/msbuild/SampleConsumer/SampleConsumer.csproj), and [Windows command script](samples/windows/sign-artifact.cmd)
