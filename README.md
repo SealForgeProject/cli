@@ -26,19 +26,16 @@ Standalone EXE:
 
 ```powershell
 .\sealforge.exe configure
-if ($LASTEXITCODE -ne 0) { throw 'SealForge configure failed; sign was not run.' }
 ```
 
-Local .NET tool from an approved NuGet configuration:
+Local .NET tool:
 
 ```powershell
-dotnet tool install SealForge.Cli --local --configfile "C:\path\to\approved\NuGet.Config"
-if ($LASTEXITCODE -ne 0) { throw 'SealForge tool setup failed; sign was not run.' }
+dotnet tool install SealForge.Cli --local
 dotnet tool run sealforge configure
-if ($LASTEXITCODE -ne 0) { throw 'SealForge configure failed; sign was not run.' }
 ```
 
-Choose one distribution. `configure` is needed only on first use or after changing the Windows account or server. To preserve an existing tool manifest, restore registered tools, or run setup in CI, see [Build and distribution](docs/build-and-release.md) and [Jenkins CI](docs/jenkins.md).
+Choose one distribution. `configure` is needed only on first use or after changing the Windows account or server. If `configure` fails, stop and do not run `sign`. For approved NuGet configuration, existing manifests, restore steps, and CI setup, see [Build and distribution](docs/build-and-release.md) and [Jenkins CI](docs/jenkins.md).
 
 ### Daily signing
 
@@ -51,8 +48,6 @@ Standalone EXE:
 Local .NET tool:
 
 ```powershell
-dotnet tool restore --configfile "C:\path\to\approved\NuGet.Config"
-if ($LASTEXITCODE -ne 0) { throw 'SealForge tool restore failed; sign was not run.' }
 dotnet tool run sealforge sign "MyApp.exe" --in-place
 ```
 

@@ -75,7 +75,26 @@ dotnet tool run sealforge configure
 if ($LASTEXITCODE -ne 0) { throw 'SealForge configure failed; sign was not run.' }
 ```
 
-`dotnet new tool-manifest` is needed only when the consumer has no manifest. `configure` is needed only for first use or after changing the Windows account or server; do not continue to signing when `configure` fails. In daily builds, use `dotnet tool restore --configfile "$NuGetConfig"` for an already registered tool, check `$LASTEXITCODE`, and only then run `dotnet tool run sealforge sign <artifact> --in-place`. Do not put an API key in the manifest or package source configuration.
+`dotnet new tool-manifest` is needed only when the consumer has no manifest. `configure` is needed only for first use or after changing the Windows account or server; do not continue to signing when `configure` fails. Do not put an API key in the manifest or package source configuration.
+
+## Daily use
+
+Restore the registered local tool from the approved NuGet configuration, check the exit code, then sign:
+
+```powershell
+$NuGetConfig = 'C:\path\to\approved\NuGet.Config'
+dotnet tool restore --configfile "$NuGetConfig"
+if ($LASTEXITCODE -ne 0) { throw 'SealForge tool restore failed; sign was not run.' }
+dotnet tool run sealforge sign "MyApp.exe" --in-place
+```
+
+For the standalone EXE, configure once and then sign. Stop when `configure` fails, and do not run `sign`:
+
+```powershell
+.\sealforge.exe configure
+if ($LASTEXITCODE -ne 0) { throw 'SealForge configure failed; sign was not run.' }
+.\sealforge.exe sign "MyApp.exe" --in-place
+```
 
 ## Package README
 
