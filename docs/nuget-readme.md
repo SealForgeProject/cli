@@ -55,7 +55,7 @@ Replace only the local signing command in an existing target:
       WorkingDirectory="$(MSBuildProjectDirectory)" />
 ```
 
-`SealForgeCommand` is defined in the [MSBuild targets sample](https://github.com/semihkiroglu/sealforge-cli/blob/main/samples/msbuild/Directory.Build.targets) and explained in [MSBuild integration](https://github.com/semihkiroglu/sealforge-cli/blob/main/docs/msbuild.md). The direct `Exec` form works with the Windows profile.
+`SealForgeCommand` is defined in the [MSBuild targets sample](https://github.com/SealForgeProject/sealforge-cli/blob/main/samples/msbuild/Directory.Build.targets) and explained in [MSBuild integration](https://github.com/SealForgeProject/sealforge-cli/blob/main/docs/msbuild.md). The direct `Exec` form works with the Windows profile.
 
 ## Configuration
 
