@@ -1,0 +1,66 @@
+<Project>
+  <!--
+    Minimal SealForge MSBuild integration (template v1).
+    This is the file `sealforge msbuild init` writes into a consumer repository
+    (with a generated header line in front, or import this copy directly).
+
+    Usage:
+      - Import the file from the project or from Directory.Build.targets.
+      - Set SealForgeEnabled to true and point SealForgeBeforeTargets at the
+        existing packaging target that must run after signing.
+      - Declare DependsOnTargets="SealForgeSign;SealForgeVerifySignedOutput" on
+        that packaging target so it never copies unsigned or changed output.
+
+    SealForgeCommand defaults to the local tool and switches to the quoted
+    standalone executable when SealForgeExe is set. It never falls back to the
+    other tool silently.
+
+    This file keeps no incremental state: every build that runs SealForgeSign
+    opens a new signing job. For the optional stateful reference targets use
+    SealForge.Incremental.targets instead; never import both files together.
+  -->
+  <PropertyGroup>
+    <_SealForgeSignTargets>true</_SealForgeSignTargets>
+    <SealForgeCommand Condition="'$(SealForgeExe)' == ''">dotnet tool run sealforge</SealForgeCommand>
+    <SealForgeCommand Condition="'$(SealForgeExe)' != ''">"$(SealForgeExe)"</SealForgeCommand>
+    <SealForgeEnabled Condition="'$(SealForgeEnabled)' == ''">false</SealForgeEnabled>
+  </PropertyGroup>
+
+  <Target Name="SealForgeCheckIntegration"
+          BeforeTargets="Build"
+          Condition="'$(SealForgeEnabled)' == 'true' and '$(DesignTimeBuild)' != 'true' and '$(BuildingProject)' == 'true' and ('$(TargetFrameworks)' == '' or '$(TargetFramework)' != '')">
+    <Error Condition="'$(_SealForgeIncrementalTargets)' == 'true'"
+           Text="SealForge.Sign.targets and SealForge.Incremental.targets are both imported; keep only one of them." />
+    <Error Condition="'$(SealForgeBeforeTargets)' == ''"
+           Text="SealForgeEnabled is true but SealForgeBeforeTargets is not set. Point it at the existing packaging target that must run after signing." />
+  </Target>
+
+  <Target Name="SealForgeSign"
+          BeforeTargets="$(SealForgeBeforeTargets)"
+          Condition="'$(SealForgeEnabled)' == 'true' and '$(DesignTimeBuild)' != 'true' and '$(BuildingProject)' == 'true' and '$(TargetPath)' != '' and ('$(TargetFrameworks)' == '' or '$(TargetFramework)' != '') and '$(_SealForgeIncrementalTargets)' != 'true'">
+    <Error Condition="'$(SealForgeBeforeTargets)' == ''"
+           Text="SealForgeEnabled is true but SealForgeBeforeTargets is not set. Point it at the existing packaging target that must run after signing." />
+    <Exec Condition="'$(SealForgeBeforeTargets)' != ''"
+          Command='$(SealForgeCommand) sign "$(TargetPath)" --in-place'
+          WorkingDirectory="$(MSBuildProjectDirectory)" />
+    <GetFileHash Condition="'$(SealForgeBeforeTargets)' != '' and Exists('$(TargetPath)')"
+                 Files="$(TargetPath)" Algorithm="SHA256">
+      <Output TaskParameter="Hash" PropertyName="_SealForgeExpectedOutputHash" />
+    </GetFileHash>
+  </Target>
+
+  <!--
+    Optional packaging guard. List it in the packaging target's DependsOnTargets
+    after SealForgeSign (or call it immediately before the Copy task). It refuses
+    to package when signing did not run, the artifact changed after signing, or
+    the expected hash is missing.
+  -->
+  <Target Name="SealForgeVerifySignedOutput"
+          Condition="'$(SealForgeEnabled)' == 'true' and '$(DesignTimeBuild)' != 'true' and '$(BuildingProject)' == 'true' and '$(TargetPath)' != '' and ('$(TargetFrameworks)' == '' or '$(TargetFramework)' != '') and '$(_SealForgeIncrementalTargets)' != 'true'">
+    <GetFileHash Condition="Exists('$(TargetPath)')" Files="$(TargetPath)" Algorithm="SHA256">
+      <Output TaskParameter="Hash" PropertyName="_SealForgePackagedHash" />
+    </GetFileHash>
+    <Error Condition="'$(_SealForgeExpectedOutputHash)' == '' or !Exists('$(TargetPath)') or '$(_SealForgePackagedHash)' != '$(_SealForgeExpectedOutputHash)'"
+           Text="The artifact at $(TargetPath) changed after SealForge signing or does not match the verified signed output SHA-256; refusing to package it. Clean or rebuild the project and sign again." />
+  </Target>
+</Project>

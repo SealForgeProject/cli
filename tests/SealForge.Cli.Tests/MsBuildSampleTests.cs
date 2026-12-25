@@ -397,4 +397,130 @@ public class MsBuildSampleTests
             try { Directory.Delete(root, recursive: true); } catch { }
         }
     }
+
+    [Fact]
+    public async Task MinimalTargets_SignBeforePackaging_GuardRejectsChangedOutput_AndBothTemplatesConflict()
+    {
+        var repoRoot = FindRepoRoot();
+        var root = Path.Combine(Path.GetTempPath(), "sealforge-msbuild-minimal-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            var script = CreateFakeSigner(root);
+            var keyFile = Path.Combine(root, "api-key");
+            await File.WriteAllTextAsync(keyFile, DummyApiKey);
+            var targets = Path.Combine(repoRoot, "samples", "msbuild", "SealForge.Sign.targets");
+            var incremental = Path.Combine(repoRoot, "samples", "msbuild", "SealForge.Incremental.targets");
+
+            var projectDir = Path.Combine(root, "proj");
+            Directory.CreateDirectory(projectDir);
+            var project = Path.Combine(projectDir, "Minimal.csproj");
+            await File.WriteAllTextAsync(project, $$"""
+                <Project Sdk="Microsoft.NET.Sdk">
+                  <PropertyGroup>
+                    <TargetFramework>net10.0</TargetFramework>
+                    <OutputType>Library</OutputType>
+                    <SealForgeBeforeTargets>PackageIt</SealForgeBeforeTargets>
+                  </PropertyGroup>
+                  <Import Project="{{targets}}" />
+                  <Target Name="PackageIt" AfterTargets="Build" DependsOnTargets="SealForgeSign;SealForgeVerifySignedOutput">
+                    <MakeDir Directories="$(PackageDir)" />
+                    <Copy SourceFiles="$(TargetPath)" DestinationFolder="$(PackageDir)" />
+                  </Target>
+                </Project>
+                """);
+
+            List<string> Args(string scenario, string packageDir, bool enabled, bool noRestore = false, string? version = null, string? beforeTargets = null)
+            {
+                var args = new List<string>
+                {
+                    "build", project, "-c", "Release", "--nologo", "-v", "quiet", "-nodeReuse:false",
+                    $"-p:BaseOutputPath={Path.Combine(root, scenario, "out")}{Path.DirectorySeparatorChar}",
+                    $"-p:BaseIntermediateOutputPath={Path.Combine(root, scenario, "obj")}{Path.DirectorySeparatorChar}",
+                    $"-p:PackageDir={packageDir}{Path.DirectorySeparatorChar}",
+                    $"-p:SealForgeExe={script}"
+                };
+                if (noRestore) args.Add("--no-restore");
+                if (enabled) args.Add("-p:SealForgeEnabled=true");
+                if (version is not null) args.Add($"-p:Version={version}");
+                if (beforeTargets is not null) args.Add($"-p:SealForgeBeforeTargets={beforeTargets}");
+                return args;
+            }
+
+            static string PackagedDll(string packageDir) => Directory.GetFiles(packageDir, "*.dll").Single();
+
+            // Disabled: no signing, package still copies the unsigned output.
+            var disabledLog = Path.Combine(root, "disabled.log");
+            var disabledPkg = Path.Combine(root, "disabled-pkg");
+            var disabled = await RunDotnetAsync(
+                Args("disabled", disabledPkg, enabled: false), projectDir,
+                SigningEnvironment(keyFile, disabledLog));
+            Assert.True(disabled.ExitCode == 0, disabled.StdOut + disabled.StdErr);
+            Assert.False(File.Exists(disabledLog));
+            Assert.DoesNotContain("SIGNED-MARKER", Encoding.Latin1.GetString(await File.ReadAllBytesAsync(PackagedDll(disabledPkg))));
+
+            // Enabled: signs before packaging and copies the signed artifact.
+            var log = Path.Combine(root, "calls.log");
+            var env = SigningEnvironment(keyFile, log);
+            var okPkg = Path.Combine(root, "ok-pkg");
+            var ok = await RunDotnetAsync(Args("ok", okPkg, enabled: true), projectDir, env);
+            Assert.True(ok.ExitCode == 0, ok.StdOut + ok.StdErr);
+            Assert.Contains("SIGNED-MARKER", Encoding.Latin1.GetString(await File.ReadAllBytesAsync(PackagedDll(okPkg))));
+            Assert.Single(await File.ReadAllLinesAsync(log));
+
+            // Signing failure stops the build and nothing is packaged.
+            var failPkg = Path.Combine(root, "fail-pkg");
+            var failed = await RunDotnetAsync(
+                Args("fail", failPkg, enabled: true), projectDir,
+                SigningEnvironment(keyFile, log, fail: true));
+            Assert.NotEqual(0, failed.ExitCode);
+            Assert.False(Directory.Exists(failPkg) && Directory.GetFiles(failPkg, "*.dll").Length > 0);
+
+            // An early signing hook lets Build overwrite the output; the guard refuses to package it.
+            var earlyPkg = Path.Combine(root, "early-pkg");
+            Directory.CreateDirectory(earlyPkg);
+            var early = await RunDotnetAsync(
+                Args("ok", earlyPkg, enabled: true, noRestore: true, version: "8.8.8-early",
+                    beforeTargets: "CopyFilesToOutputDirectory"),
+                projectDir, env);
+            Assert.NotEqual(0, early.ExitCode);
+            Assert.Contains("does not match the verified signed output SHA-256", early.StdOut + early.StdErr, StringComparison.OrdinalIgnoreCase);
+            Assert.Empty(Directory.GetFiles(earlyPkg));
+
+            // Importing both template files fails the build instead of signing twice.
+            var bothDir = Path.Combine(root, "both");
+            Directory.CreateDirectory(bothDir);
+            var bothProject = Path.Combine(bothDir, "Both.csproj");
+            await File.WriteAllTextAsync(bothProject, $$"""
+                <Project Sdk="Microsoft.NET.Sdk">
+                  <PropertyGroup>
+                    <TargetFramework>net10.0</TargetFramework>
+                    <OutputType>Library</OutputType>
+                    <SealForgeEnabled>true</SealForgeEnabled>
+                    <SealForgeBeforeTargets>PackageIt</SealForgeBeforeTargets>
+                  </PropertyGroup>
+                  <Import Project="{{targets}}" />
+                  <Import Project="{{incremental}}" />
+                  <Target Name="PackageIt" AfterTargets="Build" DependsOnTargets="SealForgeVerifySignedOutput">
+                    <MakeDir Directories="$(PackageDir)" />
+                  </Target>
+                </Project>
+                """);
+            var both = await RunDotnetAsync(
+                new[]
+                {
+                    "build", bothProject, "-c", "Release", "--nologo", "-v", "quiet", "-nodeReuse:false",
+                    $"-p:BaseOutputPath={Path.Combine(bothDir, "out")}{Path.DirectorySeparatorChar}",
+                    $"-p:BaseIntermediateOutputPath={Path.Combine(bothDir, "obj")}{Path.DirectorySeparatorChar}",
+                    $"-p:SealForgeExe={script}"
+                },
+                bothDir, env);
+            Assert.NotEqual(0, both.ExitCode);
+            Assert.Contains("keep only one of them", both.StdOut + both.StdErr, StringComparison.OrdinalIgnoreCase);
+        }
+        finally
+        {
+            try { Directory.Delete(root, recursive: true); } catch { }
+        }
+    }
 }
