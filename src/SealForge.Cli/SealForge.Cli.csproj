@@ -23,6 +23,9 @@
     <ProjectReference Include="..\SealForge.Client\SealForge.Client.csproj" PrivateAssets="all" />
   </ItemGroup>
   <ItemGroup>
+    <EmbeddedResource Include="..\..\samples\msbuild\SealForge.Sign.targets" LogicalName="SealForge.Sign.targets" />
+  </ItemGroup>
+  <ItemGroup>
     <None Include="..\..\docs\nuget-readme.md" Pack="true" PackagePath="/README.md" />
     <None Include="..\..\assets\brand\icon-128.png" Pack="true" PackagePath="/icon-128.png" />
   </ItemGroup>

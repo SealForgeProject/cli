@@ -102,6 +102,19 @@ public sealed class CliApplication
             }
             return await RunSignAsync(args, cancellationToken).ConfigureAwait(false);
         }
+        if (command == "msbuild")
+        {
+            if (args.Length == 2 && args[1] is "--help" or "-h")
+            {
+                _services.Console.Out.WriteLine(MsBuildInitCommand.HelpText);
+                return 0;
+            }
+            if (args.Length < 2)
+                throw new CliUsageException("msbuild requires the 'init' subcommand. Run 'sealforge msbuild --help' for usage.");
+            if (args[1] != "init")
+                throw new CliUsageException($"Unknown msbuild subcommand '{args[1]}'. Run 'sealforge msbuild --help' for usage.");
+            return MsBuildInitCommand.Run(args[2..], _services.Console);
+        }
         throw new CliUsageException($"Unknown command or option '{command}'. Run 'sealforge --help' for usage.");
     }
 
@@ -150,6 +163,7 @@ SealForge CLI
 Usage:
   sealforge configure
   sealforge sign <artifact> --in-place [options]
+  sealforge msbuild init [options]
   sealforge --help
   sealforge --version
 
@@ -160,6 +174,8 @@ Commands:
   sign        Verify the selected signing permission, upload one artifact, wait for
               its job, download the signed output, verify outputSha256, and atomically
               replace the input file.
+  msbuild     Write or refresh the MSBuild targets file for a consumer repository.
+              Run 'sealforge msbuild --help' for options.
 
 Sign options:
   --in-place                    Required. Replace the input file with the verified
