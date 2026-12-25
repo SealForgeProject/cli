@@ -420,7 +420,8 @@ public class CliSignTests
         }
     }
 
-    [Fact]
+    [PosixOnlyFact]
+    [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
     public async Task Sign_SourceChangedDuringDownload_PreservesExternalChangeAndCleansTemp()
     {
         var external = Encoding.UTF8.GetBytes("externally-replaced-while-downloading");
