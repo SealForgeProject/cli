@@ -409,7 +409,7 @@ public class MsBuildSampleTests
             var script = CreateFakeSigner(root);
             var keyFile = Path.Combine(root, "api-key");
             await File.WriteAllTextAsync(keyFile, DummyApiKey);
-            var targets = Path.Combine(repoRoot, "samples", "msbuild", "SealForge.Sign.targets");
+            var targets = Path.Combine(repoRoot, "src", "SealForge.Cli", "Templates", "SealForge.Sign.targets");
             var incremental = Path.Combine(repoRoot, "samples", "msbuild", "SealForge.Incremental.targets");
 
             var projectDir = Path.Combine(root, "proj");

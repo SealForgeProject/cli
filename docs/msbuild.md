@@ -65,7 +65,7 @@ Replace only the local signing command in an existing signing target with:
       WorkingDirectory="$(MSBuildProjectDirectory)" />
 ```
 
-and define `SealForgeCommand` in the project (the same two lines as in [SealForge.Sign.targets](../samples/msbuild/SealForge.Sign.targets)). The direct `Exec` form works with the CLI's Windows user profile as well as with the `SEALFORGE_*` environment variables.
+and define `SealForgeCommand` in the project (the same two lines as in [SealForge.Sign.targets](../src/SealForge.Cli/Templates/SealForge.Sign.targets)). The direct `Exec` form works with the CLI's Windows user profile as well as with the `SEALFORGE_*` environment variables.
 
 ## Incremental reference targets (optional)
 

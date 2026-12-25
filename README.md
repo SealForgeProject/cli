@@ -71,7 +71,7 @@ dotnet tool run sealforge sign "MyApp.exe" --in-place
 - [Release and CI](docs/release.md): CI, tag-triggered release, NuGet trusted publishing, and repository settings
 - [MSBuild integration](docs/msbuild.md): minimal targets, `sealforge msbuild init`, and the optional incremental reference
 - [Jenkins CI](docs/jenkins.md): Jenkins samples and release binding
-- [MSBuild minimal targets](samples/msbuild/SealForge.Sign.targets), [incremental reference](samples/msbuild/SealForge.Incremental.targets), [sample consumer](samples/msbuild/SampleConsumer/SampleConsumer.csproj), and [Windows command script](samples/windows/sign-artifact.cmd)
+- [MSBuild target template](src/SealForge.Cli/Templates/SealForge.Sign.targets), [incremental reference](samples/msbuild/SealForge.Incremental.targets), [sample consumer](samples/msbuild/SampleConsumer/SampleConsumer.csproj), and [Windows command script](samples/windows/sign-artifact.cmd)
 - [SealForge technical documentation](https://github.com/SealForgeProject/sealforge/blob/main/docs/README.md) and [product usage guide](https://getsealforge.com/usage.html)
 
 ## Security and license
