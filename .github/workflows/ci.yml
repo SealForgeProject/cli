@@ -39,4 +39,4 @@ jobs:
         run: dotnet build SealForge.sln -c Release --no-restore
 
       - name: Test
-        run: dotnet test SealForge.sln -c Release --no-build
+        run: dotnet test SealForge.sln -c Release --no-build --blame-hang-timeout 5m --logger "console;verbosity=normal"
