@@ -5,6 +5,8 @@
 
 # SealForge CLI
 
+**Sign code, keep your keys.**
+
 [![.NET 10](https://img.shields.io/badge/.NET-10-512BD4?logo=dotnet&logoColor=white)](https://dotnet.microsoft.com/download/dotnet/10.0)
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS-2f6f4f)](#requirements)
 
