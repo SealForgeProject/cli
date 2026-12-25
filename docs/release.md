@@ -68,6 +68,9 @@ Mirrored from `SealForgeProject/sealforge` where the plan allows it:
 - `.github/rulesets/protect-main.json` and
   `.github/rulesets/protect-release-tags.json` hold the branch and tag rulesets.
 - The `release` environment is limited to tags matching `v*`.
+- The repository description, homepage (`https://getsealforge.com`) and topics
+  are set in the repository settings. The Rev. 12 social preview
+  (`assets/brand/social-card.png`) is uploaded by hand; GitHub has no API for it.
 
 Apply the rulesets when the repository is public or on a plan with rulesets
 (GitHub Free only offers rulesets for public repositories):

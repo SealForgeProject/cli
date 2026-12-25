@@ -8,15 +8,22 @@
     <PackAsTool>true</PackAsTool>
     <ToolCommandName>sealforge</ToolCommandName>
     <IsPackable>true</IsPackable>
+    <ApplicationIcon>..\..\assets\brand\sealforge.ico</ApplicationIcon>
     <PackageDescription>SealForge command line signing client.</PackageDescription>
     <Authors>SealForge contributors</Authors>
     <PackageLicenseExpression>Apache-2.0</PackageLicenseExpression>
     <PackageReadmeFile>README.md</PackageReadmeFile>
+    <PackageIcon>icon-128.png</PackageIcon>
+    <PackageProjectUrl>https://getsealforge.com</PackageProjectUrl>
+    <RepositoryUrl>https://github.com/SealForgeProject/cli</RepositoryUrl>
+    <RepositoryType>git</RepositoryType>
+    <PackageTags>code-signing;dotnet-tool;cli;msbuild;pkcs11;signing</PackageTags>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\SealForge.Client\SealForge.Client.csproj" PrivateAssets="all" />
   </ItemGroup>
   <ItemGroup>
     <None Include="..\..\docs\nuget-readme.md" Pack="true" PackagePath="/README.md" />
+    <None Include="..\..\assets\brand\icon-128.png" Pack="true" PackagePath="/icon-128.png" />
   </ItemGroup>
 </Project>

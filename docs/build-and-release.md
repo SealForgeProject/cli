@@ -102,3 +102,7 @@ if ($LASTEXITCODE -ne 0) { throw 'SealForge configure failed; sign was not run.'
 ## Package README
 
 The NuGet package includes a short plain-Markdown README so its package page does not depend on GitHub-specific HTML, images, or relative links. The root repository README is for the GitHub/developer view and is not embedded in the package.
+
+## Package metadata
+
+`src/SealForge.Cli/SealForge.Cli.csproj` carries the package presentation: `PackageIcon` (`assets/brand/icon-128.png`, a Rev. 12 export packed at the package root), `PackageProjectUrl`, `RepositoryUrl`/`RepositoryType`, and `PackageTags`. The same project sets `ApplicationIcon` (`assets/brand/sealforge.ico`) so the Windows executable embeds the Rev. 12 icon at every size from 16 to 256 px.
