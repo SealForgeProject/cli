@@ -93,7 +93,7 @@ jobs:
       - name: Push package
         run: |
           set -euo pipefail
-          dotnet nuget push "artifacts/tool/SealForge.Cli.${{ needs.build.outputs.version }}.nupkg" \
+          dotnet nuget push "artifacts/tool/sealforge.${{ needs.build.outputs.version }}.nupkg" \
             --api-key "${{ steps.login.outputs.NUGET_API_KEY }}" \
             --source https://api.nuget.org/v3/index.json \
             --skip-duplicate
@@ -121,7 +121,7 @@ jobs:
           set -euo pipefail
           assets=(
             artifacts/SHA256SUMS.txt
-            artifacts/tool/SealForge.Cli."$VERSION".nupkg
+            artifacts/tool/sealforge."$VERSION".nupkg
             artifacts/win-x64/sealforge.exe
             artifacts/linux-x64/sealforge
             artifacts/linux-arm64/sealforge

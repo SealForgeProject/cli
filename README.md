@@ -31,7 +31,7 @@ Standalone EXE:
 Local .NET tool:
 
 ```powershell
-dotnet tool install SealForge.Cli --local
+dotnet tool install sealforge --local
 dotnet tool run sealforge configure
 ```
 

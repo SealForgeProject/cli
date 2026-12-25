@@ -27,7 +27,7 @@ The matrix runs on `ubuntu-latest` and `windows-latest` with the SDK pinned in
    `artifacts/` (tool package, four executables, `SHA256SUMS.txt`).
 3. `publish-nuget` uses the `release` environment and exchanges a GitHub OIDC
    token for a short-lived NuGet API key through `NuGet/login@v1`, then pushes
-   `SealForge.Cli.<version>.nupkg` to nuget.org with `--skip-duplicate`.
+   `sealforge.<version>.nupkg` to nuget.org with `--skip-duplicate`.
 4. `publish-release` creates the GitHub Release for the tag and uploads the
    package, the four executables, and `SHA256SUMS.txt`.
 
@@ -93,7 +93,7 @@ a repository secret.
 
 ## Artifacts and platform notes
 
-- `artifacts/tool/SealForge.Cli.<version>.nupkg` — tool package (requires the
+- `artifacts/tool/sealforge.<version>.nupkg` — tool package (requires the
   .NET 10 runtime).
 - `artifacts/win-x64/sealforge.exe`, `artifacts/linux-x64/sealforge`,
   `artifacts/linux-arm64/sealforge`, `artifacts/osx-arm64/sealforge` —

@@ -1,6 +1,6 @@
 # SealForge CLI
 
-`SealForge.Cli` is the .NET tool package for signing one artifact through a self-hosted SealForge server. It signs `.exe`, `.dll`, `.msi`, and `.nupkg` files in place after downloading and verifying the signed output against `outputSha256`.
+`sealforge` is the .NET tool package for signing one artifact through a self-hosted SealForge server. It signs `.exe`, `.dll`, `.msi`, and `.nupkg` files in place after downloading and verifying the signed output against `outputSha256`.
 
 ## Use
 
@@ -8,7 +8,7 @@ Signing has two phases: first-time configuration and daily signing. If `configur
 
 ### First-time setup
 
-Install the tool from an approved NuGet configuration. Keep an existing tool manifest, install `SealForge.Cli` only when it is missing, and restore it when already registered. Use the approved NuGet configuration for both install and restore:
+Install the tool from an approved NuGet configuration. Keep an existing tool manifest, install `sealforge` only when it is missing, and restore it when already registered. Use the approved NuGet configuration for both install and restore:
 
 ```powershell
 $NuGetConfig = 'C:\path\to\approved\NuGet.Config'
@@ -20,11 +20,11 @@ if (-not (Test-Path $manifest)) {
     dotnet new tool-manifest --output .config
     if ($LASTEXITCODE -ne 0) { throw 'SealForge tool manifest creation failed; sign was not run.' }
 }
-$registered = (Get-Content $manifest -Raw | ConvertFrom-Json).tools.PSObject.Properties.Name -contains 'SealForge.Cli'
+$registered = (Get-Content $manifest -Raw | ConvertFrom-Json).tools.PSObject.Properties.Name -contains 'sealforge'
 if ($registered) {
     dotnet tool restore --configfile "$NuGetConfig"
 } else {
-    dotnet tool install SealForge.Cli --local --configfile "$NuGetConfig"
+    dotnet tool install sealforge --local --configfile "$NuGetConfig"
 }
 if ($LASTEXITCODE -ne 0) { throw 'SealForge tool setup failed; sign was not run.' }
 dotnet tool run sealforge configure

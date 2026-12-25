@@ -2,7 +2,7 @@
 
 The repository produces the following distributions from the same source and one version value:
 
-1. `SealForge.Cli` local/global .NET tool package (`sealforge` command)
+1. `sealforge` local/global .NET tool package (`sealforge` command)
 2. Self-contained single-file executables for Windows x64 (`sealforge.exe`), Linux x64, Linux ARM64, and macOS ARM64 (`sealforge`)
 
 All of them use the same entry point, help, version output, configuration rules, commands, and exit codes. `SealForge.Client` is a project reference carried inside the tool package.
@@ -46,7 +46,7 @@ foreach ($rid in 'win-x64', 'linux-x64', 'linux-arm64', 'osx-arm64') {
 
 Outputs:
 
-- `artifacts/tool/SealForge.Cli.1.1.0.nupkg` — tool package with `SealForge.Client.dll` in its payload
+- `artifacts/tool/sealforge.1.1.0.nupkg` — tool package with `SealForge.Client.dll` in its payload
 - `artifacts/win-x64/sealforge.exe`, `artifacts/linux-x64/sealforge`, `artifacts/linux-arm64/sealforge`, `artifacts/osx-arm64/sealforge` — self-contained single-file executables
 - `artifacts/SHA256SUMS.txt` — checksums for all of the above (written by the script)
 
@@ -67,11 +67,11 @@ if (-not (Test-Path $manifest)) {
     dotnet new tool-manifest --output .config
     if ($LASTEXITCODE -ne 0) { throw 'SealForge tool manifest creation failed; sign was not run.' }
 }
-$registered = (Get-Content $manifest -Raw | ConvertFrom-Json).tools.PSObject.Properties.Name -contains 'SealForge.Cli'
+$registered = (Get-Content $manifest -Raw | ConvertFrom-Json).tools.PSObject.Properties.Name -contains 'sealforge'
 if ($registered) {
     dotnet tool restore --configfile "$NuGetConfig"
 } else {
-    dotnet tool install SealForge.Cli --local --version $version --configfile "$NuGetConfig"
+    dotnet tool install sealforge --local --version $version --configfile "$NuGetConfig"
 }
 if ($LASTEXITCODE -ne 0) { throw 'SealForge tool setup failed; sign was not run.' }
 dotnet tool run sealforge configure

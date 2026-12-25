@@ -32,7 +32,7 @@ try {
         if (-not (Test-Path "$output/$($target.File)")) { throw "Standalone output missing for $($target.Rid)." }
     }
 
-    $entries = @("tool/SealForge.Cli.$version.nupkg")
+    $entries = @("tool/sealforge.$version.nupkg")
     foreach ($target in $targets) { $entries += "$($target.Rid)/$($target.File)" }
     $lines = foreach ($entry in $entries) {
         $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath "$artifactsRoot/$entry").Hash.ToLowerInvariant()

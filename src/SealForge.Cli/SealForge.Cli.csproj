@@ -4,7 +4,7 @@
     <TargetFramework>net10.0</TargetFramework>
     <AssemblyName>sealforge</AssemblyName>
     <RootNamespace>SealForge.Cli</RootNamespace>
-    <PackageId>SealForge.Cli</PackageId>
+    <PackageId>sealforge</PackageId>
     <PackAsTool>true</PackAsTool>
     <ToolCommandName>sealforge</ToolCommandName>
     <IsPackable>true</IsPackable>
