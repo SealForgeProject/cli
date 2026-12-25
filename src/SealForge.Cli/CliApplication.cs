@@ -389,6 +389,10 @@ Verification:
                     if (tempPath is null || !File.Exists(tempPath) || new FileInfo(tempPath).Length != result.OutputLength)
                         throw new CliLocalFileException("The verified temporary download file is missing or incomplete; the original file was not changed.");
                     token.ThrowIfCancellationRequested();
+                    // Windows MoveFileEx cannot replace a file that still has an open handle; release
+                    // the read guard after the final checks and immediately before the atomic rename.
+                    guardStream?.Dispose();
+                    guardStream = null;
                     try
                     {
                         File.Move(tempPath, fullPath, overwrite: true);

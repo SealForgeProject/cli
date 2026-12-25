@@ -34,8 +34,11 @@ public class MsBuildSampleTests
         foreach (var argument in arguments) start.ArgumentList.Add(argument);
         foreach (var name in new[] { "SEALFORGE_URL", "SEALFORGE_ASSIGNMENT_ID", "SEALFORGE_API_KEY_FILE", "FAKE_SIGN_LOG", "FAKE_SIGN_FAIL" })
             start.Environment.Remove(name);
-        // Keep MSBuild worker nodes from outliving the build and holding the redirected stdout open.
+        // Keep MSBuild worker nodes and the shared compiler server from outliving the build
+        // and holding the redirected stdout open (Windows defaults to node reuse).
         start.Environment["MSBUILDDISABLENODEREUSE"] = "1";
+        start.Environment["UseSharedCompilation"] = "false";
+        start.Environment["DOTNET_CLI_USE_MSBUILD_SERVER"] = "false";
         foreach (var pair in environment)
         {
             if (pair.Value is null) start.Environment.Remove(pair.Key);
