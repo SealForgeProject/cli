@@ -1,5 +1,7 @@
 # SealForge CLI
 
+**Sign code, keep your keys.**
+
 `sealforge` is the .NET tool package for signing one artifact through a self-hosted SealForge server. It signs `.exe`, `.dll`, `.msi`, and `.nupkg` files in place after downloading and verifying the signed output against `outputSha256`.
 
 ## Use
