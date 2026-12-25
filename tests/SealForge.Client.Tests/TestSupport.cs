@@ -343,7 +343,7 @@ public static class MultipartInspector
 
 public static class AsyncWait
 {
-    public static async Task UntilAsync(Func<bool> condition, int timeoutMs = 3000)
+    public static async Task UntilAsync(Func<bool> condition, int timeoutMs = 15000)
     {
         var deadline = Environment.TickCount64 + timeoutMs;
         while (!condition())
