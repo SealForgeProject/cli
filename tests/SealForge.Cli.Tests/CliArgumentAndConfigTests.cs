@@ -127,7 +127,7 @@ public class CliArgumentAndConfigTests
         var file = ctx.CreateFile("MyApp.exe", CliTestData.Original);
 
         var exit = await ctx.App.RunAsync(new[] { "sign", file, "--in-place" });
-        Assert.Equal(0, exit);
+        Assert.True(exit == 0, $"exit {exit}: {ctx.Console.ErrorWriter}");
         Assert.Equal(0, ctx.CountingProfile.LoadCalls);
         Assert.Equal(CliTestData.Signed, File.ReadAllBytes(file));
         Assert.All(ctx.Handler.Requests, r => Assert.Equal("sealforge.test", r.Uri.Host));
@@ -145,7 +145,7 @@ public class CliArgumentAndConfigTests
         var file = ctx.CreateFile("MyApp.exe", CliTestData.Original);
 
         var exit = await ctx.App.RunAsync(new[] { "sign", file, "--in-place" });
-        Assert.Equal(0, exit);
+        Assert.True(exit == 0, $"exit {exit}: {ctx.Console.ErrorWriter}");
         Assert.True(ctx.CountingProfile.LoadCalls >= 1);
         Assert.Equal(CliTestData.Signed, File.ReadAllBytes(file));
     }
@@ -288,7 +288,8 @@ public class CliArgumentAndConfigTests
         using var ctx = new CliTestContext(CliTestContext.SuccessFlow);
         ctx.ConfigureEnvironment(keyFile: ctx.CreateKeyFile(CliTestContext.ApiKey + "\r\n"));
         var file = ctx.CreateFile("MyApp.exe", CliTestData.Original);
-        Assert.Equal(0, await ctx.App.RunAsync(new[] { "sign", file, "--in-place" }));
+        var exit = await ctx.App.RunAsync(new[] { "sign", file, "--in-place" });
+        Assert.True(exit == 0, $"exit {exit}: {ctx.Console.ErrorWriter}");
         Assert.Equal(CliTestData.Signed, File.ReadAllBytes(file));
     }
 

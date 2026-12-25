@@ -34,6 +34,8 @@ public class MsBuildSampleTests
         foreach (var argument in arguments) start.ArgumentList.Add(argument);
         foreach (var name in new[] { "SEALFORGE_URL", "SEALFORGE_ASSIGNMENT_ID", "SEALFORGE_API_KEY_FILE", "FAKE_SIGN_LOG", "FAKE_SIGN_FAIL" })
             start.Environment.Remove(name);
+        // Keep MSBuild worker nodes from outliving the build and holding the redirected stdout open.
+        start.Environment["MSBUILDDISABLENODEREUSE"] = "1";
         foreach (var pair in environment)
         {
             if (pair.Value is null) start.Environment.Remove(pair.Key);
@@ -128,7 +130,7 @@ public class MsBuildSampleTests
         var effectivePackageDir = packageDir ?? Path.Combine(root, "pkg");
         var args = new List<string>
         {
-            "build", project, "-c", "Release", "--nologo", "-v", "quiet",
+            "build", project, "-c", "Release", "--nologo", "-v", "quiet", "-nodeReuse:false",
             $"-p:BaseOutputPath={Path.Combine(root, "out")}{Path.DirectorySeparatorChar}",
             $"-p:BaseIntermediateOutputPath={Path.Combine(root, "obj")}{Path.DirectorySeparatorChar}",
             $"-p:SealForgePackageDir={effectivePackageDir}{Path.DirectorySeparatorChar}",
@@ -220,7 +222,7 @@ public class MsBuildSampleTests
                 "-t:SealForgeSignArtifact", "-p:BuildingProject=true", "-p:Configuration=Release",
                 "-p:SealForgeEnabled=true", $"-p:SealForgeExe={script}",
                 $"-p:BaseOutputPath={Path.Combine(successRoot, "out")}{Path.DirectorySeparatorChar}",
-                $"-p:BaseIntermediateOutputPath={Path.Combine(successRoot, "obj")}{Path.DirectorySeparatorChar}", "-v:quiet"
+                $"-p:BaseIntermediateOutputPath={Path.Combine(successRoot, "obj")}{Path.DirectorySeparatorChar}", "-v:quiet", "-nodeReuse:false"
             };
             var signedCopyPath = Path.Combine(Path.GetDirectoryName(statePath)!, "sealforge-signed.bin");
             var validSignedCopy = await File.ReadAllBytesAsync(signedCopyPath);

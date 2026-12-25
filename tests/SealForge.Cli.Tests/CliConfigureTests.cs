@@ -75,7 +75,7 @@ public class CliConfigureTests
         });
         var file = ctx.CreateFile("MyApp.exe", CliTestData.Original);
         var exit = await secondApp.RunAsync(new[] { "sign", file, "--in-place" });
-        Assert.Equal(0, exit);
+        Assert.True(exit == 0, $"exit {exit}: {secondConsole.ErrorWriter}");
         Assert.Equal(CliTestData.Signed, File.ReadAllBytes(file));
         Assert.Contains(CliTestContext.ApiKey, ctx.Handler.Requests.Last().Headers["Authorization"].Single());
     }
