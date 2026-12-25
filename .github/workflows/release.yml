@@ -19,7 +19,7 @@ jobs:
 
   build:
     name: Build distributions
-    if: github.repository == 'SealForgeProject/sealforge-cli'
+    if: github.repository == 'SealForgeProject/cli'
     needs: test
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -64,7 +64,7 @@ jobs:
 
   publish-nuget:
     name: Publish to NuGet.org
-    if: github.repository == 'SealForgeProject/sealforge-cli'
+    if: github.repository == 'SealForgeProject/cli'
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -100,7 +100,7 @@ jobs:
 
   publish-release:
     name: GitHub Release
-    if: github.repository == 'SealForgeProject/sealforge-cli'
+    if: github.repository == 'SealForgeProject/cli'
     needs: [build, publish-nuget]
     runs-on: ubuntu-latest
     timeout-minutes: 15

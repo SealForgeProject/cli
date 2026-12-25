@@ -31,7 +31,7 @@ The matrix runs on `ubuntu-latest` and `windows-latest` with the SDK pinned in
 4. `publish-release` creates the GitHub Release for the tag and uploads the
    package, the four executables, and `SHA256SUMS.txt`.
 
-The release workflows only run in `SealForgeProject/sealforge-cli`. Re-running a
+The release workflows only run in `SealForgeProject/cli`. Re-running a
 failed job is safe: an already published NuGet version is skipped instead of
 overwritten (NuGet versions are immutable once published), and release assets
 are replaced with `--clobber`.
@@ -49,7 +49,7 @@ Create the policy once on nuget.org under the `SealForgeProject` account
 (Trusted Publishing → Add policy):
 
 - Repository owner: `SealForgeProject`
-- Repository: `sealforge-cli`
+- Repository: `cli`
 - Workflow file: `release.yml`
 - Environment: `release`
 
@@ -73,9 +73,9 @@ Apply the rulesets when the repository is public or on a plan with rulesets
 (GitHub Free only offers rulesets for public repositories):
 
 ```bash
-gh api -X POST repos/SealForgeProject/sealforge-cli/rulesets \
+gh api -X POST repos/SealForgeProject/cli/rulesets \
   --input .github/rulesets/protect-main.json
-gh api -X POST repos/SealForgeProject/sealforge-cli/rulesets \
+gh api -X POST repos/SealForgeProject/cli/rulesets \
   --input .github/rulesets/protect-release-tags.json
 ```
 
