@@ -33,6 +33,8 @@ public class CliConfigureTests
         Assert.Contains("Approval Token", output);
         Assert.Contains("ABCDEF0123456789", output);
         Assert.Contains("1122334455667788", output);
+        Assert.Contains("VSTO signing: yes", output);
+        Assert.Contains("VSTO signing: no", output);
         Assert.DoesNotContain(CliTestContext.ApiKey, output);
         Assert.DoesNotContain(CliTestContext.ApiKey, ctx.Console.ErrorWriter.ToString());
 

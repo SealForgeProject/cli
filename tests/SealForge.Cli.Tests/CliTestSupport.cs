@@ -171,10 +171,15 @@ public sealed class CliTestContext : IDisposable
         if (withCredential) Credentials.Keys[server] = key;
     }
 
-    public static HttpResponseMessage PermissionsResponse(string? capability = "v1")
-        => TestHttp.Json(200, TestHttp.PermissionArray(
-            (AssignmentId, "release-signing", false, "EV Code Signing Token", "ABCDEF0123456789"),
-            (SecondAssignmentId, "approval-signing", true, "Approval Token", "1122334455667788")), idempotencyCapability: capability);
+    public static HttpResponseMessage PermissionsResponse(
+        string? capability = "v1",
+        string? vstoCapability = "v1",
+        bool firstSupportsVsto = true)
+        => TestHttp.Json(200, TestHttp.PermissionArrayWithVsto(
+            (AssignmentId, "release-signing", false, "EV Code Signing Token", "ABCDEF0123456789", firstSupportsVsto),
+            (SecondAssignmentId, "approval-signing", true, "Approval Token", "1122334455667788", false)),
+            idempotencyCapability: capability,
+            vstoCapability: vstoCapability);
 
     public static HttpResponseMessage CreatedResponse(Guid? jobId = null, string status = "Queued")
     {

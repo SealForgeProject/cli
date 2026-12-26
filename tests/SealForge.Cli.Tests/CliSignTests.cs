@@ -17,6 +17,7 @@ public class CliSignTests
     [InlineData(".dll")]
     [InlineData(".msi")]
     [InlineData(".nupkg")]
+    [InlineData(".vsto.zip")]
     public async Task Sign_InPlace_ReplacesFileForEachSupportedExtension(string extension)
     {
         using var ctx = new CliTestContext(CliTestContext.SuccessFlow);
@@ -112,6 +113,58 @@ public class CliSignTests
             Assert.Empty(multipart.Named("innerExtensions"));
             Assert.Equal(CliTestData.Signed, File.ReadAllBytes(path));
         }
+    }
+
+    [Fact]
+    public async Task Sign_VstoBundle_ServerWithoutVstoCapability_Exits4WithoutUpload()
+    {
+        using var ctx = new CliTestContext(request =>
+        {
+            if (request.Uri.AbsolutePath == "/api/v1/signing-permissions")
+                return CliTestContext.PermissionsResponse(vstoCapability: null);
+            throw new Xunit.Sdk.XunitException("Unexpected request after missing VSTO capability");
+        });
+        ctx.ConfigureEnvironment();
+        var path = ctx.CreateFile("AddIn.vsto.zip", CliTestData.Original);
+
+        var exit = await ctx.App.RunAsync(new[] { "sign", path, "--in-place" });
+
+        Assert.Equal(4, exit);
+        Assert.Equal(CliTestData.Original, File.ReadAllBytes(path));
+        AssertNoTempFiles(path);
+        Assert.Single(ctx.Handler.Requests);
+        Assert.Equal(HttpMethod.Get, ctx.Handler.Requests[0].Method);
+        var err = ctx.Console.ErrorWriter.ToString();
+        Assert.Contains("SealForge-Vsto-Signing", err);
+        Assert.DoesNotContain(CliTestContext.ApiKey, err);
+    }
+
+    [Fact]
+    public async Task Sign_VstoBundle_PermissionWithoutVsto_Exits3WithoutUpload()
+    {
+        using var ctx = new CliTestContext(request =>
+        {
+            if (request.Uri.AbsolutePath == "/api/v1/signing-permissions")
+            {
+                var json = TestHttp.PermissionArrayWithVsto(
+                    (CliTestContext.AssignmentId, "release-signing", false, "EV Code Signing Token", "ABCDEF0123456789", false));
+                return TestHttp.Json(200, json, idempotencyCapability: "v1", vstoCapability: "v1");
+            }
+            throw new Xunit.Sdk.XunitException("Unexpected request after permission rejection");
+        });
+        ctx.ConfigureEnvironment();
+        var path = ctx.CreateFile("AddIn.vsto.zip", CliTestData.Original);
+
+        var exit = await ctx.App.RunAsync(new[] { "sign", path, "--in-place" });
+
+        Assert.Equal(3, exit);
+        Assert.Equal(CliTestData.Original, File.ReadAllBytes(path));
+        AssertNoTempFiles(path);
+        Assert.Single(ctx.Handler.Requests);
+        Assert.Equal(HttpMethod.Get, ctx.Handler.Requests[0].Method);
+        var err = ctx.Console.ErrorWriter.ToString();
+        Assert.Contains("VSTO", err);
+        Assert.DoesNotContain(CliTestContext.ApiKey, err);
     }
 
     [Fact]

@@ -77,12 +77,18 @@ public class ClientFlowTests
         };
     }
 
-    private static HttpResponseMessage Permissions(string? capability = "v1", params (Guid, string, bool, string, string)[] permissions)
+    private static HttpResponseMessage Permissions(
+        string? capability = "v1",
+        bool supportsVsto = false,
+        string? vstoCapability = null,
+        params (Guid, string, bool, string, string)[] permissions)
     {
         if (permissions.Length == 0)
             permissions = new[] { (AssignmentId, "release", true, "EV Token", "ABCDEF0123456789") };
-        var json = TestHttp.PermissionArray(permissions);
-        return TestHttp.Json(200, json, idempotencyCapability: capability);
+        var json = supportsVsto
+            ? TestHttp.PermissionArrayWithVsto(permissions.Select(p => (p.Item1, p.Item2, p.Item3, p.Item4, p.Item5, true)).ToArray())
+            : TestHttp.PermissionArray(permissions);
+        return TestHttp.Json(200, json, idempotencyCapability: capability, vstoCapability: vstoCapability);
     }
 
     private static string Status(Guid id, string status, string? outputSha = null, string? errorCode = null, string? failureReason = null)
@@ -210,6 +216,157 @@ public class ClientFlowTests
             var parsed = await h.Client.GetSigningPermissionsAsync(new SealForgeConnection(BaseUri, ApiKey));
             Assert.Equal(expected, parsed.SupportsIdempotency);
         }
+    }
+
+    [Fact]
+    public async Task VstoCapabilityHeaderParsing_IsStrict()
+    {
+        var cases = new (string[]? HeaderValues, bool Expected)[]
+        {
+            (null, false),
+            (new[] { "v1" }, true),
+            (new[] { " v1 " }, true),
+            (new[] { "V1" }, false),
+            (new[] { "v2" }, false),
+            (new[] { "v1", "v2" }, false),
+            (new[] { "" }, false)
+        };
+        foreach (var (headerValues, expected) in cases)
+        {
+            var h = CreateSimple(_ =>
+            {
+                var response = TestHttp.Json(200,
+                    TestHttp.PermissionArrayWithVsto((AssignmentId, "a", false, "b", "c", true)),
+                    idempotencyCapability: "v1");
+                if (headerValues is not null)
+                    response.Headers.TryAddWithoutValidation("SealForge-Vsto-Signing", headerValues);
+                return response;
+            });
+            var parsed = await h.Client.GetSigningPermissionsAsync(new SealForgeConnection(BaseUri, ApiKey));
+            Assert.Equal(expected, parsed.SupportsVsto);
+        }
+    }
+
+    [Fact]
+    public async Task Permissions_ParseSupportsVstoPerPermission_DefaultsFalse()
+    {
+        var first = Guid.NewGuid();
+        var second = Guid.NewGuid();
+        var third = Guid.NewGuid();
+        var json = $$"""
+        [
+          {"assignmentId":"{{first.ToString("D")}}","name":"rsa","requiresAdminApproval":false,"supportsVsto":true,"certificateLabel":"L","certificateThumbprint":"T"},
+          {"assignmentId":"{{second.ToString("D")}}","name":"off","requiresAdminApproval":false,"supportsVsto":false,"certificateLabel":"L","certificateThumbprint":"T"},
+          {"assignmentId":"{{third.ToString("D")}}","name":"missing","requiresAdminApproval":false,"certificateLabel":"L","certificateThumbprint":"T"}
+        ]
+        """;
+        var h = CreateSimple(_ => TestHttp.Json(200, json, idempotencyCapability: "v1", vstoCapability: "v1"));
+
+        var parsed = await h.Client.GetSigningPermissionsAsync(new SealForgeConnection(BaseUri, ApiKey));
+
+        Assert.True(parsed.SupportsVsto);
+        Assert.Equal(3, parsed.Permissions.Count);
+        Assert.True(parsed.Permissions.Single(p => p.AssignmentId == first).SupportsVsto);
+        Assert.False(parsed.Permissions.Single(p => p.AssignmentId == second).SupportsVsto);
+        Assert.False(parsed.Permissions.Single(p => p.AssignmentId == third).SupportsVsto);
+    }
+
+    [Theory]
+    [InlineData("MyApp.exe", true)]
+    [InlineData("MyApp.dll", true)]
+    [InlineData("MySetup.msi", true)]
+    [InlineData("Package.nupkg", true)]
+    [InlineData("AddIn.vsto.zip", true)]
+    [InlineData("ADDIN.VSTO.ZIP", true)]
+    [InlineData("archive.zip", false)]
+    [InlineData("archive.vsto.zip.zip", false)]
+    [InlineData("AddIn.vsto", false)]
+    public void SupportedArtifactExtensions_AcceptVstoCompoundSuffixOnly(string fileName, bool expected)
+    {
+        Assert.Equal(expected, ServerEndpoint.IsSupportedArtifactExtension(fileName));
+    }
+
+    [Theory]
+    [InlineData("AddIn.vsto.zip")]
+    [InlineData("ADDIN.VSTO.ZIP")]
+    public async Task VstoBundle_WithCapabilityAndVstoPermission_SignsAsSingleArtifact(string fileName)
+    {
+        var h = CreateSimple(request =>
+        {
+            if (request.Method == HttpMethod.Get && request.Uri.AbsolutePath == "/api/v1/signing-permissions")
+                return Permissions(supportsVsto: true, vstoCapability: "v1");
+            if (request.Method == HttpMethod.Post && request.Uri.AbsolutePath == "/api/v1/jobs")
+                return SubmitCreated();
+            if (request.Method == HttpMethod.Get && request.Uri.AbsolutePath == $"/api/v1/jobs/{JobId:D}")
+                return ReadyStatus(OutputSha);
+            if (request.Method == HttpMethod.Get && request.Uri.AbsolutePath == $"/api/v1/jobs/{JobId:D}/download")
+                return DownloadOk();
+            throw new Xunit.Sdk.XunitException($"Unexpected {request.Method} {request.Uri}");
+        });
+
+        var result = await h.Client.SignAsync(Request(h, fileName: fileName));
+
+        Assert.Equal(JobId, result.JobId);
+        Assert.Equal(OutputSha, result.OutputSha256);
+        Assert.Equal(OutputBytes, h.DownloadSink!.ToArray());
+        var post = h.Handler.Requests.Single(r => r.Method == HttpMethod.Post && r.Uri.AbsolutePath == "/api/v1/jobs");
+        var multipart = MultipartInspector.Parse(post);
+        var artifact = multipart.Named("artifact").Single();
+        Assert.Equal(fileName, artifact.FileName);
+        Assert.Equal(InputBytes, artifact.Data);
+        Assert.Empty(multipart.Named("artifactType"));
+        Assert.Empty(multipart.Named("innerExtensions"));
+        Assert.Empty(multipart.Named("innerEntries"));
+    }
+
+    [Fact]
+    public async Task VstoBundle_ServerWithoutVstoCapability_FailsBeforeUpload()
+    {
+        var sourceOpened = false;
+        var h = CreateSimple(request =>
+        {
+            if (request.Uri.AbsolutePath == "/api/v1/signing-permissions")
+                return Permissions(supportsVsto: true);
+            throw new Xunit.Sdk.XunitException("Unexpected request after missing VSTO capability");
+        });
+        var request = Request(h, fileName: "AddIn.vsto.zip", openArtifact: _ =>
+        {
+            sourceOpened = true;
+            return ValueTask.FromResult<Stream>(new MemoryStream(InputBytes, writable: false));
+        });
+
+        var ex = await ExpectSignFailureAsync(h, request);
+
+        Assert.Equal(SealForgeFailureKind.Api, ex.Kind);
+        Assert.Equal(SealForgeStage.ListPermissions, ex.Stage);
+        Assert.Contains("SealForge-Vsto-Signing", ex.Message);
+        Assert.False(sourceOpened);
+        Assert.Single(h.Handler.Requests);
+    }
+
+    [Fact]
+    public async Task VstoBundle_PermissionWithoutVsto_FailsBeforeUpload()
+    {
+        var sourceOpened = false;
+        var h = CreateSimple(request =>
+        {
+            if (request.Uri.AbsolutePath == "/api/v1/signing-permissions")
+                return Permissions(supportsVsto: false, vstoCapability: "v1");
+            throw new Xunit.Sdk.XunitException("Unexpected request after permission rejection");
+        });
+        var request = Request(h, fileName: "AddIn.vsto.zip", openArtifact: _ =>
+        {
+            sourceOpened = true;
+            return ValueTask.FromResult<Stream>(new MemoryStream(InputBytes, writable: false));
+        });
+
+        var ex = await ExpectSignFailureAsync(h, request);
+
+        Assert.Equal(SealForgeFailureKind.Permission, ex.Kind);
+        Assert.Equal(SealForgeStage.ListPermissions, ex.Stage);
+        Assert.Contains("VSTO", ex.Message);
+        Assert.False(sourceOpened);
+        Assert.Single(h.Handler.Requests);
     }
 
     [Fact]

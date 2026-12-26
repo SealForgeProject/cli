@@ -68,6 +68,11 @@ public class CliArgumentAndConfigTests
                 var file = ctx.CreateFile("file.txt", CliTestData.Original);
                 return (new[] { "sign", file, "--in-place" }, () => Assert.Equal(CliTestData.Original, File.ReadAllBytes(file)));
             }),
+            ("plain zip extension", ctx =>
+            {
+                var file = ctx.CreateFile("Archive.zip", CliTestData.Original);
+                return (new[] { "sign", file, "--in-place" }, () => Assert.Equal(CliTestData.Original, File.ReadAllBytes(file)));
+            }),
             ("non-positive timeout", ctx =>
             {
                 var file = ctx.CreateFile("timeout.exe", CliTestData.Original);
@@ -99,6 +104,12 @@ public class CliArgumentAndConfigTests
             ("inner selection on non-nupkg", ctx =>
             {
                 var file = ctx.CreateFile("MyApp.exe", CliTestData.Original);
+                return (new[] { "sign", file, "--in-place", "--inner-entry", "lib/A.dll" },
+                    () => Assert.Equal(CliTestData.Original, File.ReadAllBytes(file)));
+            }),
+            ("inner selection on vsto bundle", ctx =>
+            {
+                var file = ctx.CreateFile("AddIn.vsto.zip", CliTestData.Original);
                 return (new[] { "sign", file, "--in-place", "--inner-entry", "lib/A.dll" },
                     () => Assert.Equal(CliTestData.Original, File.ReadAllBytes(file)));
             })

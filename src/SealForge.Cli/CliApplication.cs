@@ -173,7 +173,8 @@ Commands:
               Manager, never in config.json.
   sign        Verify the selected signing permission, upload one artifact, wait for
               its job, download the signed output, verify outputSha256, and atomically
-              replace the input file.
+              replace the input file. Supports .exe, .dll, .msi, .nupkg, and .vsto.zip
+              VSTO/ClickOnce bundles.
   msbuild     Write or refresh the MSBuild targets file for a consumer repository.
               Run 'sealforge msbuild --help' for options.
 
@@ -195,6 +196,7 @@ Sign options:
 Examples:
   sealforge sign "MyApp.exe" --in-place
   sealforge sign "MySetup.msi" --in-place --timeout 00:15:00 --correlation-id build-42
+  sealforge sign "AddIn.vsto.zip" --in-place
   sealforge sign "Package.nupkg" --in-place
   sealforge sign "Package.nupkg" --in-place --inner-extensions .dll,.exe
   sealforge sign "Package.nupkg" --in-place --inner-entry "lib/net10.0/A.dll" --inner-entry "tools/B.exe"
@@ -214,6 +216,10 @@ Verification:
   provide outputSha256 is rejected with the known jobId and without opening a new job.
   Idempotency support (SealForge-Job-Idempotency: v1) is detected independently; without
   it an ambiguous submission is never retried automatically.
+  For a .vsto.zip bundle, the server must advertise SealForge-Vsto-Signing: v1 and the
+  selected permission must support VSTO signing (supportsVsto: true, RSA certificate).
+  The bundle is uploaded unchanged; the server signs and verifies the manifests, and
+  the CLI verifies the returned outputSha256 like any other artifact.
 """);
     }
 
@@ -272,7 +278,7 @@ Verification:
             var label = string.IsNullOrWhiteSpace(p.CertificateLabel) ? "(no certificate label)" : p.CertificateLabel;
             var thumbprint = string.IsNullOrWhiteSpace(p.CertificateThumbprint) ? "(no thumbprint)" : p.CertificateThumbprint;
             _services.Console.Out.WriteLine(
-                $"  {i + 1}. {name} | Certificate: {label} | Thumbprint: {thumbprint} | Admin approval required: {(p.RequiresAdminApproval ? "yes" : "no")} | Assignment: {p.AssignmentId:D}");
+                $"  {i + 1}. {name} | Certificate: {label} | Thumbprint: {thumbprint} | Admin approval required: {(p.RequiresAdminApproval ? "yes" : "no")} | VSTO signing: {(p.SupportsVsto ? "yes" : "no")} | Assignment: {p.AssignmentId:D}");
         }
 
         var rawChoice = _services.Console.ReadLine($"Select permission [1-{permissions.Permissions.Count}]: ");
@@ -679,7 +685,7 @@ Verification:
         if (info.Length == 0)
             throw new CliUsageException("The input file is empty.");
         if (!ServerEndpoint.IsSupportedArtifactExtension(Path.GetFileName(fullPath)))
-            throw new CliUsageException("Unsupported artifact extension; supported extensions are .exe, .dll, .msi, and .nupkg.");
+            throw new CliUsageException("Unsupported artifact extension; supported extensions are .exe, .dll, .msi, .nupkg, and .vsto.zip.");
         if (!options.InnerSelection.IsPackageOnly
             && !Path.GetExtension(fullPath).Equals(".nupkg", StringComparison.OrdinalIgnoreCase))
         {

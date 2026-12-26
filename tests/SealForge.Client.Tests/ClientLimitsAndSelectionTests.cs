@@ -476,12 +476,14 @@ public class ClientLimitsAndSelectionTests
         Assert.Empty(multipart.Named("artifactType"));
     }
 
-    [Fact]
-    public async Task NupkgSelectionOnNonNupkg_RejectedBeforeAnyHttp()
+    [Theory]
+    [InlineData("MyApp.exe")]
+    [InlineData("AddIn.vsto.zip")]
+    public async Task NupkgSelectionOnNonNupkg_RejectedBeforeAnyHttp(string fileName)
     {
         var (_, handler, client) = Create(_ => throw new Xunit.Sdk.XunitException("No request expected"));
         var ex = await Assert.ThrowsAsync<SealForgeException>(() =>
-            client.SignAsync(Sign(client, fileName: "MyApp.exe", selection: NupkgSelection.FromEntries(new[] { "a.dll" }))));
+            client.SignAsync(Sign(client, fileName: fileName, selection: NupkgSelection.FromEntries(new[] { "a.dll" }))));
         Assert.Equal(SealForgeFailureKind.InvalidRequest, ex.Kind);
         Assert.Empty(handler.Requests);
     }

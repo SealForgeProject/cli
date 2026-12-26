@@ -73,8 +73,14 @@ public static class ServerEndpoint
         return new Uri(normalizedBase, "api/v1/" + relativePath);
     }
 
+    public static bool IsVstoBundle(string pathOrName) =>
+        !string.IsNullOrEmpty(pathOrName)
+        && pathOrName.EndsWith(".vsto.zip", StringComparison.OrdinalIgnoreCase);
+
     public static bool IsSupportedArtifactExtension(string pathOrName)
     {
+        if (IsVstoBundle(pathOrName))
+            return true;
         var extension = Path.GetExtension(pathOrName);
         return extension.Equals(".exe", StringComparison.OrdinalIgnoreCase)
             || extension.Equals(".dll", StringComparison.OrdinalIgnoreCase)
