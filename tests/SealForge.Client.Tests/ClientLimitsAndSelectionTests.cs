@@ -509,8 +509,10 @@ public class ClientLimitsAndSelectionTests
         var events = new List<SignEvent>();
         var task = client.SignAsync(Sign(client), e => events.Add(e));
         await AsyncWait.UntilAsync(() => statusCalls == 1);
+        await Task.Delay(20);
         time.Advance(TimeSpan.FromSeconds(2));
         await AsyncWait.UntilAsync(() => statusCalls == 2);
+        await Task.Delay(20);
         time.Advance(TimeSpan.FromSeconds(4));
         await AsyncWait.UntilAsync(() => statusCalls == 3);
         var result = await task;
