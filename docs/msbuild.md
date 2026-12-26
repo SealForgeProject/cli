@@ -5,6 +5,8 @@ Two levels of integration are available:
 - **Minimal (recommended):** the generated targets file signs `$(TargetPath)` and the packaging target copies the signed artifact. `sealforge msbuild init` writes and refreshes it.
 - **Incremental reference (optional):** an additional file that records content-hash state, so an unchanged build does not open a new signing job and a pending attempt is never retried blindly.
 
+A VSTO/ClickOnce publish produces a `.vsto.zip` bundle that is signed with the same `sealforge sign` command; see [VSTO / ClickOnce](vsto.md).
+
 ## Minimal integration
 
 ### Write the targets file

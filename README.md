@@ -14,7 +14,7 @@
 
 SealForge CLI signs one Windows artifact through a compatible SealForge server. It verifies the selected signing permission, waits for the job, checks the downloaded output against `outputSha256`, and replaces the original file atomically only after verification.
 
-Supported inputs: `.exe`, `.dll`, `.msi`, and `.nupkg`; one artifact per invocation.
+Supported inputs: `.exe`, `.dll`, `.msi`, `.nupkg`, and `.vsto.zip` (VSTO/ClickOnce manifest bundles); one artifact per invocation.
 
 ## Quick start
 
@@ -53,7 +53,7 @@ Local .NET tool:
 dotnet tool run sealforge sign "MyApp.exe" --in-place
 ```
 
-`--in-place` is required: the verified signed output replaces the input file. Use `sealforge --help` for timeout, correlation ID, and NUPKG inner-signing options.
+`--in-place` is required: the verified signed output replaces the input file. Use `sealforge --help` for timeout, correlation ID, and NUPKG inner-signing options. For a VSTO/ClickOnce add-in, sign its `.vsto.zip` bundle the same way; see [VSTO / ClickOnce](docs/vsto.md).
 
 ## Requirements
 
@@ -61,17 +61,19 @@ dotnet tool run sealforge sign "MyApp.exe" --in-place
 - **Local or global .NET tool:** .NET 10 runtime/SDK; command `sealforge`.
 - **Server:** compatible SealForge server at an HTTPS root URL. The client appends `/api/v1` once and keeps TLS validation enabled.
 - **API client:** `submit`, `status`, and `download` scopes plus an explicit non-zero signing permission UUID (`assignmentId`).
+- **VSTO bundles:** the server must advertise `SealForge-Vsto-Signing: v1`, and the selected permission must support VSTO signing with an RSA certificate. The CLI uploads `.vsto.zip` unchanged and verifies `outputSha256`; the server worker signs and verifies the manifests.
 - **Verified output:** live `ReadyForDownload` status must provide a valid 64-character lowercase hexadecimal `outputSha256`. Without it, the CLI exits with code 6, reports the job ID, and does not download or replace the file.
 
 ## Documentation
 
 - [Configuration](docs/configuration.md): profile, environment variables, and credential rules
 - [Signing flow](docs/signing-flow.md): retries, statuses, verification, file safety, and exit codes
+- [VSTO / ClickOnce](docs/vsto.md): bundle layout, packing, permission requirements, and signing flow
 - [Build and distribution](docs/build-and-release.md): build from source, release packaging, and tool installation
 - [Release and CI](docs/release.md): CI, tag-triggered release, NuGet trusted publishing, and repository settings
 - [MSBuild integration](docs/msbuild.md): minimal targets, `sealforge msbuild init`, and the optional incremental reference
 - [Jenkins CI](docs/jenkins.md): Jenkins samples and release binding
-- [MSBuild target template](src/SealForge.Cli/Templates/SealForge.Sign.targets), [incremental reference](samples/msbuild/SealForge.Incremental.targets), [sample consumer](samples/msbuild/SampleConsumer/SampleConsumer.csproj), and [Windows command script](samples/windows/sign-artifact.cmd)
+- [MSBuild target template](src/SealForge.Cli/Templates/SealForge.Sign.targets), [incremental reference](samples/msbuild/SealForge.Incremental.targets), [sample consumer](samples/msbuild/SampleConsumer/SampleConsumer.csproj), [VSTO pack script](samples/vsto/pack-vsto.ps1), and [Windows command script](samples/windows/sign-artifact.cmd)
 - [SealForge technical documentation](https://github.com/SealForgeProject/sealforge/blob/main/docs/README.md) and [product usage guide](https://getsealforge.com/usage.html)
 
 ## Security and license

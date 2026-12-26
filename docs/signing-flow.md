@@ -2,14 +2,14 @@
 
 The CLI signs one input file per invocation:
 
-- `.exe`, `.dll`, `.msi`, `.nupkg`
+- `.exe`, `.dll`, `.msi`, `.nupkg`, `.vsto.zip`
 - The input is replaced in place only after the signed output has been verified
 
 ## Protocol
 
 All endpoints are under `/api/v1`:
 
-- `GET /api/v1/signing-permissions` — verifies the selected assignment and advertises optional idempotency support
+- `GET /api/v1/signing-permissions` — verifies the selected assignment and advertises optional idempotency and VSTO signing support
 - `POST /api/v1/jobs` — submits one multipart artifact
 - `GET /api/v1/jobs/{jobId}` — polls the same live job
 - `GET /api/v1/jobs/{jobId}/download` — downloads the signed bytes
@@ -68,6 +68,13 @@ The single timeout budget starts before the permission request and covers upload
 | 6 | Integrity or local file error; can also occur after a successful replacement when confirmation output fails |
 | 7 | Timeout |
 | 130 | User cancellation |
+
+## VSTO / ClickOnce bundles
+
+- A `.vsto.zip` input is accepted by the compound suffix on the full file name. A plain `.zip` is rejected locally and by the server; inner-signing options remain valid only for `.nupkg`.
+- Before uploading, the client requires the permissions response to advertise `SealForge-Vsto-Signing: v1` (otherwise exit 4) and the selected permission to report `supportsVsto: true` (otherwise exit 3). Both checks happen before the source is read or a job is submitted.
+- The CLI treats the bundle as one opaque artifact: it uploads the bytes unchanged, polls the job, checks the downloaded `outputSha256`, and atomically replaces the input. It does not pack folders, parse ZIP entries, or verify XML manifests locally.
+- The server worker signs both manifests, updates payload hashes and the deployment manifest dependency, adds RFC 3161 timestamps, and verifies the result before `ReadyForDownload`. See [VSTO / ClickOnce](vsto.md) for preparing the bundle.
 
 ## NUPKG inner signing
 

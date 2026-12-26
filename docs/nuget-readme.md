@@ -2,7 +2,7 @@
 
 **Sign code, keep your keys.**
 
-`sealforge` is the .NET tool package for signing one artifact through a self-hosted SealForge server. It signs `.exe`, `.dll`, `.msi`, and `.nupkg` files in place after downloading and verifying the signed output against `outputSha256`.
+`sealforge` is the .NET tool package for signing one artifact through a self-hosted SealForge server. It signs `.exe`, `.dll`, `.msi`, `.nupkg`, and `.vsto.zip` files in place after downloading and verifying the signed output against `outputSha256`.
 
 ## Use
 
@@ -47,6 +47,14 @@ dotnet tool run sealforge sign "MyApp.exe" --in-place
 ```
 
 Use `sealforge --help` for commands and options, including timeout, correlation ID, and NUPKG inner file selection.
+
+For a VSTO/ClickOnce add-in, sign its `.vsto.zip` bundle with the same command:
+
+```powershell
+dotnet tool run sealforge sign "AddIn.vsto.zip" --in-place
+```
+
+The server must advertise `SealForge-Vsto-Signing: v1` and the selected permission must support VSTO signing with an RSA certificate. Pack publish files with forward-slash ZIP entry names and sign payload binaries before packing; see [VSTO / ClickOnce](https://github.com/SealForgeProject/cli/blob/main/docs/vsto.md).
 
 ## MSBuild
 
