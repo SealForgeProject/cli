@@ -4,6 +4,8 @@
 
 `sealforge` is the .NET tool package for signing one artifact through a self-hosted SealForge server. It signs `.exe`, `.dll`, `.msi`, `.nupkg`, and `.vsto.zip` files in place after downloading and verifying the signed output against `outputSha256`.
 
+Requires the .NET 10 SDK or runtime and runs on Windows, Linux, and macOS.
+
 ## Use
 
 Signing has two phases: first-time configuration and daily signing. If `configure` fails, stop and do not run `sign`.
@@ -33,7 +35,7 @@ dotnet tool run sealforge configure
 if ($LASTEXITCODE -ne 0) { throw 'SealForge configure failed; sign was not run.' }
 ```
 
-`configure` stores the server URL and selected signing permission in `%LOCALAPPDATA%\SealForge\config.json` and keeps the API key in Windows Credential Manager. It is needed only on first use or when the account or server changes.
+`configure` is Windows-only. It stores the server URL and selected signing permission in `%LOCALAPPDATA%\SealForge\config.json` and keeps the API key in Windows Credential Manager. On Linux and macOS, skip it and set the `SEALFORGE_URL`, `SEALFORGE_ASSIGNMENT_ID`, and `SEALFORGE_API_KEY_FILE` environment variables described under Configuration below. `configure` is needed only on first use or when the account or server changes.
 
 ### Daily signing
 
@@ -75,7 +77,7 @@ Environment variables are selected together when any of these names is defined:
 - `SEALFORGE_ASSIGNMENT_ID` — non-zero UUID of the signing permission
 - `SEALFORGE_API_KEY_FILE` — readable file containing only the Bearer API key
 
-If none is defined on Windows, `sealforge configure` stores the server URL and assignment ID in `%LOCALAPPDATA%\SealForge\config.json` and keeps the API key in Windows Credential Manager. There is no fallback between sources. Running a compatible server with `outputSha256` is required.
+If none is defined, the `sealforge configure` profile (Windows only) supplies the server URL and assignment ID from `%LOCALAPPDATA%\SealForge\config.json` and the API key from Windows Credential Manager. There is no fallback between sources. Running a compatible server with `outputSha256` is required.
 
 ## Security
 
