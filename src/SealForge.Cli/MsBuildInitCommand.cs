@@ -18,7 +18,7 @@ internal sealed class MsBuildInitOptions
 internal static class MsBuildInitCommand
 {
     internal const string DefaultOutputPath = "build/SealForge.targets";
-    internal const int TemplateVersion = 1;
+    internal const int TemplateVersion = 2;
     internal const string TemplateResourceName = "SealForge.Sign.targets";
 
     internal const string HelpText =

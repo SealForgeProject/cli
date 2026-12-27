@@ -42,7 +42,7 @@ pipeline {
                         '''
                         // The standalone binary is installed on the isolated agent,
                         // for example C:\Tools\SealForge\sealforge.exe.
-                        bat 'dotnet build Demo.sln -c Release --no-restore -p:SealForgeEnabled=true -p:SealForgeExe=C:\\Tools\\SealForge\\sealforge.exe'
+                        bat 'dotnet build Demo.sln -c Release --no-restore -p:SealForgeEnabled=true -p:SealForgeBinary=C:\\Tools\\SealForge\\sealforge.exe'
                         // If the consumer uses Visual Studio MSBuild instead of
                         // the .NET SDK, keep the same credential scope and invoke
                         // the existing MSBuild.exe path with the same properties.

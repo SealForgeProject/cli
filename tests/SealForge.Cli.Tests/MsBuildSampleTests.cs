@@ -137,7 +137,7 @@ public class MsBuildSampleTests
             $"-p:BaseOutputPath={Path.Combine(root, "out")}{Path.DirectorySeparatorChar}",
             $"-p:BaseIntermediateOutputPath={Path.Combine(root, "obj")}{Path.DirectorySeparatorChar}",
             $"-p:SealForgePackageDir={effectivePackageDir}{Path.DirectorySeparatorChar}",
-            $"-p:SealForgeExe={script}"
+            $"-p:SealForgeBinary={script}"
         };
         if (noRestore) args.Add("--no-restore");
         if (enabled) args.Add("-p:SealForgeEnabled=true");
@@ -223,7 +223,7 @@ public class MsBuildSampleTests
             {
                 "msbuild", Path.Combine(repoRoot, "samples", "msbuild", "SampleConsumer", "SampleConsumer.csproj"),
                 "-t:SealForgeSignArtifact", "-p:BuildingProject=true", "-p:Configuration=Release",
-                "-p:SealForgeEnabled=true", $"-p:SealForgeExe={script}",
+                "-p:SealForgeEnabled=true", $"-p:SealForgeBinary={script}",
                 $"-p:BaseOutputPath={Path.Combine(successRoot, "out")}{Path.DirectorySeparatorChar}",
                 $"-p:BaseIntermediateOutputPath={Path.Combine(successRoot, "obj")}{Path.DirectorySeparatorChar}", "-v:quiet", "-nodeReuse:false"
             };
@@ -438,7 +438,7 @@ public class MsBuildSampleTests
                     $"-p:BaseOutputPath={Path.Combine(root, scenario, "out")}{Path.DirectorySeparatorChar}",
                     $"-p:BaseIntermediateOutputPath={Path.Combine(root, scenario, "obj")}{Path.DirectorySeparatorChar}",
                     $"-p:PackageDir={packageDir}{Path.DirectorySeparatorChar}",
-                    $"-p:SealForgeExe={script}"
+                    $"-p:SealForgeBinary={script}"
                 };
                 if (noRestore) args.Add("--no-restore");
                 if (enabled) args.Add("-p:SealForgeEnabled=true");
@@ -512,7 +512,7 @@ public class MsBuildSampleTests
                     "build", bothProject, "-c", "Release", "--nologo", "-v", "quiet", "-nodeReuse:false",
                     $"-p:BaseOutputPath={Path.Combine(bothDir, "out")}{Path.DirectorySeparatorChar}",
                     $"-p:BaseIntermediateOutputPath={Path.Combine(bothDir, "obj")}{Path.DirectorySeparatorChar}",
-                    $"-p:SealForgeExe={script}"
+                    $"-p:SealForgeBinary={script}"
                 },
                 bothDir, env);
             Assert.NotEqual(0, both.ExitCode);

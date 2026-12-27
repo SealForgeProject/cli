@@ -1,6 +1,6 @@
 <Project>
   <!--
-    Minimal SealForge MSBuild integration (template v1).
+    Minimal SealForge MSBuild integration (template v2).
     This is the file `sealforge msbuild init` writes into a consumer repository
     (with a generated header line in front, or import this copy directly).
 
@@ -12,7 +12,7 @@
         that packaging target so it never copies unsigned or changed output.
 
     SealForgeCommand defaults to the local tool and switches to the quoted
-    standalone executable when SealForgeExe is set. It never falls back to the
+    standalone binary when SealForgeBinary is set. It never falls back to the
     other tool silently.
 
     This file keeps no incremental state: every build that runs SealForgeSign
@@ -21,8 +21,8 @@
   -->
   <PropertyGroup>
     <_SealForgeSignTargets>true</_SealForgeSignTargets>
-    <SealForgeCommand Condition="'$(SealForgeExe)' == ''">dotnet tool run sealforge</SealForgeCommand>
-    <SealForgeCommand Condition="'$(SealForgeExe)' != ''">"$(SealForgeExe)"</SealForgeCommand>
+    <SealForgeCommand Condition="'$(SealForgeBinary)' == ''">dotnet tool run sealforge</SealForgeCommand>
+    <SealForgeCommand Condition="'$(SealForgeBinary)' != ''">"$(SealForgeBinary)"</SealForgeCommand>
     <SealForgeEnabled Condition="'$(SealForgeEnabled)' == ''">false</SealForgeEnabled>
   </PropertyGroup>
 

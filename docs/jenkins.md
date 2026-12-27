@@ -31,6 +31,6 @@ The CLI reads the key from that file and never prints it. If a packaging step ne
 On an agent that uses the standalone binary:
 
 - Remove the `dotnet tool restore` step.
-- Set `SealForgeExe` to the trusted full path of the standalone binary on the agent.
+- Set `SealForgeBinary` to the trusted full path of the standalone binary on the agent.
 - Keep the same credential binding and pre-check.
 - If the consumer uses Visual Studio MSBuild.exe instead of the .NET SDK, invoke the existing MSBuild.exe path with the same properties and credential scope.

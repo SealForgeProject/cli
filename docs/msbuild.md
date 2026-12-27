@@ -54,7 +54,7 @@ Then declare the signing step and the verification guard as dependencies of that
 - `SealForgeEnabled` is opt-in. When it is false, at design time, or in the outer build of a multi-target project, both targets skip and the packaging target behaves as before.
 - When `SealForgeEnabled` is true but `SealForgeBeforeTargets` is empty, the targets fail instead of silently skipping signing. Naming a target that does not exist means signing never runs; the packaging dependency and the guard are what keep the output covered, so keep both. An unsigned artifact is refused, not packaged.
 
-`SealForgeCommand` defaults to the local tool (`dotnet tool run sealforge`). Setting `SealForgeExe` to a trusted full path selects the standalone binary and quotes it. The targets never switch to the other tool silently.
+`SealForgeCommand` defaults to the local tool (`dotnet tool run sealforge`). Setting `SealForgeBinary` to a trusted full path selects the standalone binary and quotes it. The targets never switch to the other tool silently.
 
 The minimal targets keep no incremental state: every build that runs `SealForgeSign` opens a new signing job, even when the input is unchanged.
 

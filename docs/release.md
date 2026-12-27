@@ -1,7 +1,7 @@
 # Release and CI
 
 The repository builds one version value into a NuGet tool package and four
-self-contained single-file executables (see
+self-contained single-file binaries (see
 [Build and distribution](build-and-release.md) for the local commands).
 
 ## Continuous integration
@@ -122,7 +122,7 @@ secret.
   .NET 10 runtime).
 - `artifacts/win-x64/sealforge.exe`, `artifacts/linux-x64/sealforge`,
   `artifacts/linux-arm64/sealforge`, `artifacts/osx-arm64/sealforge` —
-  self-contained single-file executables with no runtime prerequisite.
+  self-contained single-file binaries with no runtime prerequisite.
 - `artifacts/SHA256SUMS.txt` — SHA-256 checksums with paths relative to
   `artifacts/`; verify with `sha256sum -c SHA256SUMS.txt` on Linux/macOS or
   `Get-FileHash` on Windows.
