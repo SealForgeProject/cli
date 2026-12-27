@@ -37,8 +37,9 @@ The matrix runs on `ubuntu-latest` and `windows-latest` with the SDK pinned in
 
 The release workflows only run in `SealForgeProject/cli`. Re-running a
 failed job is safe: an already published NuGet version is skipped instead of
-overwritten (NuGet versions are immutable once published), and release assets
-are replaced with `--clobber`.
+overwritten (NuGet versions are immutable once published), and an already
+published GitHub Release is left unchanged (immutable releases lock its assets
+and tag). A release that needs changes gets a new version.
 
 Release with:
 
@@ -76,6 +77,7 @@ The public repository mirrors the settings of `SealForgeProject/sealforge`:
   `v*` tags are protected against update and deletion.
 - The `release` environment is limited to tags matching `v*`; there is no
   manual approval gate.
+- Immutable releases are enabled: published release assets and tags are locked.
 - Secret scanning, secret scanning push protection, CodeQL default setup, and
   private vulnerability reporting are enabled.
 - Actions are limited to GitHub-owned and verified marketplace actions with SHA

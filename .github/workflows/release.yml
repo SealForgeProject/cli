@@ -150,7 +150,7 @@ jobs:
             release/sealforge-osx-arm64
           )
           if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
-            gh release upload "$GITHUB_REF_NAME" "${assets[@]}" --clobber
+            echo "Release $GITHUB_REF_NAME already exists; immutable release assets and tag are left unchanged."
           else
             gh release create "$GITHUB_REF_NAME" "${assets[@]}" \
               --title "SealForge CLI $VERSION" \
