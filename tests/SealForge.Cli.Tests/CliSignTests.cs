@@ -116,13 +116,15 @@ public class CliSignTests
     }
 
     [Fact]
-    public async Task Sign_VstoBundle_ServerWithoutVstoCapability_Exits4WithoutUpload()
+    public async Task Sign_VstoBundle_ServerRejectsNonRsaPermission_Exits4WithoutReplacement()
     {
         using var ctx = new CliTestContext(request =>
         {
             if (request.Uri.AbsolutePath == "/api/v1/signing-permissions")
-                return CliTestContext.PermissionsResponse(vstoCapability: null);
-            throw new Xunit.Sdk.XunitException("Unexpected request after missing VSTO capability");
+                return CliTestContext.PermissionsResponse();
+            if (request.Uri.AbsolutePath == "/api/v1/jobs" && request.Method == HttpMethod.Post)
+                return TestHttp.Json(400, "{\"error\":\"VSTO/ClickOnce signing requires an RSA certificate; the selected permission's certificate is not RSA.\"}");
+            throw new Xunit.Sdk.XunitException("Unexpected request after VSTO rejection");
         });
         ctx.ConfigureEnvironment();
         var path = ctx.CreateFile("AddIn.vsto.zip", CliTestData.Original);
@@ -132,38 +134,11 @@ public class CliSignTests
         Assert.Equal(4, exit);
         Assert.Equal(CliTestData.Original, File.ReadAllBytes(path));
         AssertNoTempFiles(path);
-        Assert.Single(ctx.Handler.Requests);
+        Assert.Equal(2, ctx.Handler.Requests.Count);
         Assert.Equal(HttpMethod.Get, ctx.Handler.Requests[0].Method);
+        Assert.Equal(HttpMethod.Post, ctx.Handler.Requests[1].Method);
         var err = ctx.Console.ErrorWriter.ToString();
-        Assert.Contains("SealForge-Vsto-Signing", err);
-        Assert.DoesNotContain(CliTestContext.ApiKey, err);
-    }
-
-    [Fact]
-    public async Task Sign_VstoBundle_PermissionWithoutVsto_Exits3WithoutUpload()
-    {
-        using var ctx = new CliTestContext(request =>
-        {
-            if (request.Uri.AbsolutePath == "/api/v1/signing-permissions")
-            {
-                var json = TestHttp.PermissionArrayWithVsto(
-                    (CliTestContext.AssignmentId, "release-signing", false, "EV Code Signing Token", "ABCDEF0123456789", false));
-                return TestHttp.Json(200, json, idempotencyCapability: "v1", vstoCapability: "v1");
-            }
-            throw new Xunit.Sdk.XunitException("Unexpected request after permission rejection");
-        });
-        ctx.ConfigureEnvironment();
-        var path = ctx.CreateFile("AddIn.vsto.zip", CliTestData.Original);
-
-        var exit = await ctx.App.RunAsync(new[] { "sign", path, "--in-place" });
-
-        Assert.Equal(3, exit);
-        Assert.Equal(CliTestData.Original, File.ReadAllBytes(path));
-        AssertNoTempFiles(path);
-        Assert.Single(ctx.Handler.Requests);
-        Assert.Equal(HttpMethod.Get, ctx.Handler.Requests[0].Method);
-        var err = ctx.Console.ErrorWriter.ToString();
-        Assert.Contains("VSTO", err);
+        Assert.Contains("RSA", err);
         Assert.DoesNotContain(CliTestContext.ApiKey, err);
     }
 

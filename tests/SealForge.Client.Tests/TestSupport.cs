@@ -195,7 +195,6 @@ public static class TestHttp
         string? replay = null,
         string? retryAfter = null,
         string? idempotencyCapability = null,
-        string? vstoCapability = null,
         string? contentType = "application/json")
     {
         var response = new HttpResponseMessage((HttpStatusCode)status)
@@ -206,7 +205,6 @@ public static class TestHttp
         if (replay is not null) response.Headers.TryAddWithoutValidation("Idempotency-Replayed", replay);
         if (retryAfter is not null) response.Headers.TryAddWithoutValidation("Retry-After", retryAfter);
         if (idempotencyCapability is not null) response.Headers.TryAddWithoutValidation("SealForge-Job-Idempotency", idempotencyCapability);
-        if (vstoCapability is not null) response.Headers.TryAddWithoutValidation("SealForge-Vsto-Signing", vstoCapability);
         return response;
     }
 
@@ -232,22 +230,6 @@ public static class TestHttp
             assignmentId = p.Id.ToString("D"),
             name = p.Name,
             requiresAdminApproval = p.RequiresApproval,
-            supportsVsto = false,
-            certificateLabel = p.Label,
-            certificateThumbprint = p.Thumbprint
-        });
-        return JsonSerializer.Serialize(list);
-    }
-
-    public static string PermissionArrayWithVsto(
-        params (Guid Id, string Name, bool RequiresApproval, string Label, string Thumbprint, bool SupportsVsto)[] permissions)
-    {
-        var list = permissions.Select(p => new
-        {
-            assignmentId = p.Id.ToString("D"),
-            name = p.Name,
-            requiresAdminApproval = p.RequiresApproval,
-            supportsVsto = p.SupportsVsto,
             certificateLabel = p.Label,
             certificateThumbprint = p.Thumbprint
         });

@@ -79,13 +79,11 @@ public sealed record SigningPermission(
     string Name,
     bool RequiresAdminApproval,
     string CertificateLabel,
-    string CertificateThumbprint,
-    bool SupportsVsto = false);
+    string CertificateThumbprint);
 
 public sealed record SigningPermissionList(
     IReadOnlyList<SigningPermission> Permissions,
-    bool SupportsIdempotency,
-    bool SupportsVsto = false);
+    bool SupportsIdempotency);
 
 public abstract record SignEvent;
 public sealed record JobAcceptedEvent(Guid JobId, string Status, bool Replayed) : SignEvent;
@@ -113,6 +111,4 @@ public sealed class SealForgeClientOptions
     public TimeSpan DefaultTimeout { get; init; } = TimeSpan.FromMinutes(15);
     public string IdempotencyCapabilityHeader { get; init; } = "SealForge-Job-Idempotency";
     public string IdempotencyCapabilityValue { get; init; } = "v1";
-    public string VstoCapabilityHeader { get; init; } = "SealForge-Vsto-Signing";
-    public string VstoCapabilityValue { get; init; } = "v1";
 }

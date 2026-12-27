@@ -114,25 +114,6 @@ public sealed class SealForgeClient
                     "The selected signing permission is not available to this API client.",
                     httpStatusCode: 200);
             }
-            if (ServerEndpoint.IsVstoBundle(request.FileName))
-            {
-                if (!permissions.SupportsVsto)
-                {
-                    throw new SealForgeException(
-                        SealForgeFailureKind.Api,
-                        SealForgeStage.ListPermissions,
-                        $"The server does not advertise VSTO signing support ({_options.VstoCapabilityHeader}: {_options.VstoCapabilityValue}); update the server before signing a .vsto.zip bundle.",
-                        httpStatusCode: 200);
-                }
-                if (!selectedPermission.SupportsVsto)
-                {
-                    throw new SealForgeException(
-                        SealForgeFailureKind.Permission,
-                        SealForgeStage.ListPermissions,
-                        "The selected signing permission does not support VSTO signing. Enable 'Support VSTO signing' for an RSA certificate in Signing Permissions, or select another permission with 'sealforge configure'.",
-                        httpStatusCode: 200);
-                }
-            }
 
             stage = SealForgeStage.SubmitJob;
             var snapshot = await SnapshotSourceAsync(request.OpenArtifactStream, mainToken, cancellationToken).ConfigureAwait(false);
@@ -301,10 +282,8 @@ public sealed class SealForgeClient
 
         var supportsIdempotency = IsCapabilitySupported(
             response, _options.IdempotencyCapabilityHeader, _options.IdempotencyCapabilityValue);
-        var supportsVsto = IsCapabilitySupported(
-            response, _options.VstoCapabilityHeader, _options.VstoCapabilityValue);
         var permissions = ParsePermissions(response.Body, response.StatusCode, connection.ApiKey);
-        return new SigningPermissionList(permissions, supportsIdempotency, supportsVsto);
+        return new SigningPermissionList(permissions, supportsIdempotency);
     }
 
     private static bool IsCapabilitySupported(JsonHttpResponse response, string header, string value)
@@ -342,18 +321,13 @@ public sealed class SealForgeClient
             if (element.TryGetProperty("requiresAdminApproval", out var approval)
                 && approval.ValueKind is JsonValueKind.True or JsonValueKind.False)
                 requiresApproval = approval.GetBoolean();
-            var supportsVsto = false;
-            if (element.TryGetProperty("supportsVsto", out var vsto)
-                && vsto.ValueKind is JsonValueKind.True or JsonValueKind.False)
-                supportsVsto = vsto.GetBoolean();
 
             result.Add(new SigningPermission(
                 assignmentId,
                 SanitizeText(name, apiKey),
                 requiresApproval,
                 SanitizeText(label, apiKey),
-                SanitizeText(thumbprint, apiKey),
-                supportsVsto));
+                SanitizeText(thumbprint, apiKey)));
         }
         return result.AsReadOnly();
     }

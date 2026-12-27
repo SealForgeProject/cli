@@ -8,8 +8,7 @@ sealforge sign "AddIn.vsto.zip" --in-place
 
 ## Requirements
 
-- The server must advertise `SealForge-Vsto-Signing: v1` on `GET /api/v1/signing-permissions`. If it does not, the CLI exits with code 4 before reading or uploading the file.
-- The selected signing permission must use an RSA certificate and have VSTO signing enabled. `sealforge configure` shows `VSTO signing: yes` or `no` for each permission. If the selected permission reports `supportsVsto: false`, the CLI exits with code 3 before reading or uploading the file.
+- The selected signing permission must use an RSA certificate. The server rejects a `.vsto.zip` submission with HTTP 400 before creating a job when the permission's certificate is not RSA (for example ECDSA); the CLI reports the server error, exits with code 4, and leaves the input file unchanged.
 - The submission uses the same `POST /api/v1/jobs` multipart form as other artifacts (`artifact=<name>.vsto.zip`, `assignmentId`). Inner-signing options apply only to `.nupkg`.
 
 ## Prepare the bundle

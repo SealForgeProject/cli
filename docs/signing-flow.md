@@ -72,7 +72,7 @@ The single timeout budget starts before the permission request and covers upload
 ## VSTO / ClickOnce bundles
 
 - A `.vsto.zip` input is accepted by the compound suffix on the full file name. A plain `.zip` is rejected locally and by the server; inner-signing options remain valid only for `.nupkg`.
-- Before uploading, the client requires the permissions response to advertise `SealForge-Vsto-Signing: v1` (otherwise exit 4) and the selected permission to report `supportsVsto: true` (otherwise exit 3). Both checks happen before the source is read or a job is submitted.
+- A `.vsto.zip` input is uploaded through the same flow as other artifacts. The selected permission's certificate must be RSA; the server rejects a non-RSA permission with HTTP 400 before creating a job, and the command exits with code 4 without modifying the input file.
 - The CLI treats the bundle as one opaque artifact: it uploads the bytes unchanged, polls the job, checks the downloaded `outputSha256`, and atomically replaces the input. It does not pack folders, parse ZIP entries, or verify XML manifests locally.
 - The server worker signs both manifests, updates payload hashes and the deployment manifest dependency, adds RFC 3161 timestamps, and verifies the result before `ReadyForDownload`. See [VSTO / ClickOnce](vsto.md) for preparing the bundle.
 
