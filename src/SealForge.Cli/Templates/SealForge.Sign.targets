@@ -1,6 +1,6 @@
 <Project>
   <!--
-    Minimal SealForge MSBuild integration (template v2).
+    Minimal SealForge MSBuild integration (template v1).
     This is the file `sealforge msbuild init` writes into a consumer repository
     (with a generated header line in front, or import this copy directly).
 
