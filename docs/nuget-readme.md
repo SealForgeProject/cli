@@ -54,7 +54,7 @@ For a VSTO/ClickOnce add-in, sign its `.vsto.zip` bundle with the same command:
 dotnet tool run sealforge sign "AddIn.vsto.zip" --in-place
 ```
 
-The server must advertise `SealForge-Vsto-Signing: v1` and the selected permission must support VSTO signing with an RSA certificate. Pack publish files with forward-slash ZIP entry names and sign payload binaries before packing; see [VSTO / ClickOnce](https://github.com/SealForgeProject/cli/blob/main/docs/vsto.md).
+The selected permission must use an RSA certificate; the server rejects non-RSA permissions with HTTP 400 before creating a job. Pack publish files with forward-slash ZIP entry names and sign payload binaries before packing; see [VSTO / ClickOnce](https://github.com/SealForgeProject/cli/blob/main/docs/vsto.md).
 
 ## MSBuild
 

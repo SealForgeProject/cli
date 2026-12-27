@@ -216,8 +216,8 @@ Verification:
   provide outputSha256 is rejected with the known jobId and without opening a new job.
   Idempotency support (SealForge-Job-Idempotency: v1) is detected independently; without
   it an ambiguous submission is never retried automatically.
-  For a .vsto.zip bundle, the server must advertise SealForge-Vsto-Signing: v1 and the
-  selected permission must support VSTO signing (supportsVsto: true, RSA certificate).
+  For a .vsto.zip bundle, the selected permission's certificate must be RSA; the
+  server rejects non-RSA permissions with HTTP 400 before creating a job.
   The bundle is uploaded unchanged; the server signs and verifies the manifests, and
   the CLI verifies the returned outputSha256 like any other artifact.
 """);
@@ -278,7 +278,7 @@ Verification:
             var label = string.IsNullOrWhiteSpace(p.CertificateLabel) ? "(no certificate label)" : p.CertificateLabel;
             var thumbprint = string.IsNullOrWhiteSpace(p.CertificateThumbprint) ? "(no thumbprint)" : p.CertificateThumbprint;
             _services.Console.Out.WriteLine(
-                $"  {i + 1}. {name} | Certificate: {label} | Thumbprint: {thumbprint} | Admin approval required: {(p.RequiresAdminApproval ? "yes" : "no")} | VSTO signing: {(p.SupportsVsto ? "yes" : "no")} | Assignment: {p.AssignmentId:D}");
+                $"  {i + 1}. {name} | Certificate: {label} | Thumbprint: {thumbprint} | Admin approval required: {(p.RequiresAdminApproval ? "yes" : "no")} | Assignment: {p.AssignmentId:D}");
         }
 
         var rawChoice = _services.Console.ReadLine($"Select permission [1-{permissions.Permissions.Count}]: ");

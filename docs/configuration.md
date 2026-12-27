@@ -33,7 +33,7 @@ In CI, check all three values and the credential file before invoking the build.
 
 1. It asks for an HTTPS server root.
 2. It asks for the API key without echoing it.
-3. It lists the API key's available signing permissions with name, certificate information, and whether VSTO signing is available for that permission.
+3. It lists the API key's available signing permissions with name and certificate information.
 4. It requires an explicit selection.
 5. It verifies the permission list before storing anything.
 
