@@ -3,7 +3,7 @@
 The repository produces the following distributions from the same source and one version value:
 
 1. `sealforge` local/global .NET tool package (`sealforge` command)
-2. Self-contained single-file executables for Windows x64 (`sealforge.exe`), Linux x64, Linux ARM64, and macOS ARM64 (`sealforge`)
+2. Self-contained single-file binaries for Windows x64 (`sealforge.exe`), Linux x64, Linux ARM64, and macOS ARM64 (`sealforge`)
 
 All of them use the same entry point, help, version output, configuration rules, commands, and exit codes. `SealForge.Client` is a project reference carried inside the tool package.
 
@@ -40,19 +40,19 @@ dotnet pack $project -c Release -p:Version=$version -o artifacts/tool
 if ($LASTEXITCODE -ne 0) { throw 'Tool paketi üretilemedi.' }
 foreach ($rid in 'win-x64', 'linux-x64', 'linux-arm64', 'osx-arm64') {
     dotnet publish $project -c Release -r $rid --self-contained true -p:Version=$version -p:PackAsTool=false -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=embedded -o "artifacts/$rid"
-    if ($LASTEXITCODE -ne 0) { throw "Standalone build failed for $rid." }
+    if ($LASTEXITCODE -ne 0) { throw "Standalone binary build failed for $rid." }
 }
 ```
 
 Outputs:
 
 - `artifacts/tool/sealforge.1.1.0.nupkg` — tool package with `SealForge.Client.dll` in its payload
-- `artifacts/win-x64/sealforge.exe`, `artifacts/linux-x64/sealforge`, `artifacts/linux-arm64/sealforge`, `artifacts/osx-arm64/sealforge` — self-contained single-file executables
+- `artifacts/win-x64/sealforge.exe`, `artifacts/linux-x64/sealforge`, `artifacts/linux-arm64/sealforge`, `artifacts/osx-arm64/sealforge` — self-contained single-file binaries
 - `artifacts/SHA256SUMS.txt` — checksums for all of the above (written by the script)
 
 GitHub Releases attach the same files under flat platform-suffixed names (`sealforge.<version>.nupkg`, `sealforge-win-x64.exe`, `sealforge-linux-x64`, `sealforge-linux-arm64`, `sealforge-osx-arm64`) with a matching `SHA256SUMS.txt`; see [Release and CI](release.md).
 
-The executables do not require a .NET installation on the target machine. The tool package targets `net10.0` and requires the .NET 10 runtime.
+The standalone binaries do not require a .NET installation on the target machine. The tool package targets `net10.0` and requires the .NET 10 runtime.
 
 ## Install the local tool from a trusted feed
 
@@ -93,12 +93,17 @@ if ($LASTEXITCODE -ne 0) { throw 'SealForge tool restore failed; sign was not ru
 dotnet tool run sealforge sign "MyApp.exe" --in-place
 ```
 
-For the standalone EXE, configure once and then sign. Stop when `configure` fails, and do not run `sign`:
+For the standalone binary, configure once on Windows and then sign; on Linux and macOS, set the `SEALFORGE_*` environment variables instead of configuring. Stop when `configure` fails, and do not run `sign`:
 
 ```powershell
 .\sealforge.exe configure
 if ($LASTEXITCODE -ne 0) { throw 'SealForge configure failed; sign was not run.' }
-.\sealforge.exe sign "MyApp.exe" --in-place
+```
+
+With the standalone binary for your platform on `PATH`:
+
+```powershell
+sealforge sign "MyApp.exe" --in-place
 ```
 
 ## Package README

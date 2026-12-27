@@ -3,7 +3,7 @@
 Two examples are provided:
 
 - [Jenkinsfile.tool](../samples/jenkins/Jenkinsfile.tool) — installs/restores and runs the local .NET tool
-- [Jenkinsfile.exe](../samples/jenkins/Jenkinsfile.exe) — runs the standalone Windows EXE on an isolated agent with no `dotnet tool restore` step
+- [Jenkinsfile.binary](../samples/jenkins/Jenkinsfile.binary) — runs the standalone binary on an isolated Windows agent with no `dotnet tool restore` step
 
 Both examples are for a trusted Windows release job and an isolated release agent. Replace `Demo.sln`, the server URL, the assignment ID, the credential ID, and the agent tool path as needed.
 
@@ -26,11 +26,11 @@ The pre-check verifies:
 
 The CLI reads the key from that file and never prints it. If a packaging step needs a directory listing, open it inside the credential block with `dir`; do not move build or signing steps outside the credential scope.
 
-## EXE variant
+## Standalone binary variant
 
-On an agent that uses the standalone EXE:
+On an agent that uses the standalone binary:
 
 - Remove the `dotnet tool restore` step.
-- Set `SealForgeExe` to the trusted agent path, for example `C:\Tools\SealForge\sealforge.exe`.
+- Set `SealForgeExe` to the trusted full path of the standalone binary on the agent.
 - Keep the same credential binding and pre-check.
 - If the consumer uses Visual Studio MSBuild.exe instead of the .NET SDK, invoke the existing MSBuild.exe path with the same properties and credential scope.

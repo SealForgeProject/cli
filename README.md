@@ -25,7 +25,7 @@ Signing has two phases: first-time configuration and daily signing. If `configur
 
 On Windows, `configure` stores the server URL and selected signing permission in the user profile and keeps the API key in Windows Credential Manager. On other hosts, use the `SEALFORGE_*` environment variables described in [Configuration](docs/configuration.md).
 
-Standalone EXE:
+Standalone binary:
 
 ```powershell
 .\sealforge.exe configure
@@ -42,10 +42,10 @@ Choose one distribution. `configure` is needed only on first use or after changi
 
 ### Daily signing
 
-Standalone EXE:
+Standalone binary:
 
 ```powershell
-.\sealforge.exe sign "MyApp.exe" --in-place
+sealforge sign "MyApp.exe" --in-place
 ```
 
 Local .NET tool:
@@ -54,11 +54,11 @@ Local .NET tool:
 dotnet tool run sealforge sign "MyApp.exe" --in-place
 ```
 
-`--in-place` is required: the verified signed output replaces the input file. Use `sealforge --help` for timeout, correlation ID, and NUPKG inner-signing options. For a VSTO/ClickOnce add-in, sign its `.vsto.zip` bundle the same way; see [VSTO / ClickOnce](docs/vsto.md).
+For standalone use, run the binary for your platform from its folder or with `sealforge` on `PATH`. `--in-place` is required: the verified signed output replaces the input file. Use `sealforge --help` for timeout, correlation ID, and NUPKG inner-signing options. For a VSTO/ClickOnce add-in, sign its `.vsto.zip` bundle the same way; see [VSTO / ClickOnce](docs/vsto.md).
 
 ## Requirements
 
-- **Standalone builds:** self-contained single-file executables for Windows x64, Linux x64, Linux ARM64, and macOS ARM64; no .NET installation required.
+- **Standalone binaries:** self-contained single-file binaries for Windows x64, Linux x64, Linux ARM64, and macOS ARM64; no .NET installation required.
 - **Local or global .NET tool:** .NET 10 runtime/SDK; command `sealforge`.
 - **Server:** compatible SealForge server at an HTTPS root URL. The client appends `/api/v1` once and keeps TLS validation enabled.
 - **API client:** `submit`, `status`, and `download` scopes plus an explicit non-zero signing permission UUID (`assignmentId`).

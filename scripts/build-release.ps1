@@ -28,8 +28,8 @@ try {
     foreach ($target in $targets) {
         $output = "$artifactsRoot/$($target.Rid)"
         dotnet publish $project -c Release -r $target.Rid --self-contained true "-p:Version=$version" -p:PackAsTool=false -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=embedded -o $output
-        if ($LASTEXITCODE -ne 0) { throw "Standalone build failed for $($target.Rid)." }
-        if (-not (Test-Path "$output/$($target.File)")) { throw "Standalone output missing for $($target.Rid)." }
+        if ($LASTEXITCODE -ne 0) { throw "Standalone binary build failed for $($target.Rid)." }
+        if (-not (Test-Path "$output/$($target.File)")) { throw "Standalone binary output missing for $($target.Rid)." }
     }
 
     $entries = @("tool/sealforge.$version.nupkg")

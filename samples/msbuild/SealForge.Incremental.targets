@@ -6,7 +6,7 @@
     verified context restore the signed output without opening another job, and a
     pending attempt is never retried blindly. Never import both files together.
   -->
-  <!-- Shared command selection: local tool by default, quoted standalone EXE when SealForgeExe is set. -->
+  <!-- Shared command selection: local tool by default, quoted standalone binary when SealForgeExe is set. -->
   <PropertyGroup>
     <_SealForgeIncrementalTargets>true</_SealForgeIncrementalTargets>
     <SealForgeCommand Condition="'$(SealForgeExe)' == ''">dotnet tool run sealforge</SealForgeCommand>

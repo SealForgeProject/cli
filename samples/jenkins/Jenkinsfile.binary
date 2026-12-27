@@ -1,4 +1,4 @@
-// Example Jenkins release job steps using the standalone single-file EXE.
+// Example Jenkins release job steps using the standalone single-file binary.
 // Replace Demo.sln, the server URL, the assignment ID, the credential ID and
 // the agent tool path. This job does not run "dotnet tool restore".
 //
@@ -8,7 +8,7 @@
 // - Use a dedicated least-privileged CI API client and a Jenkins Secret file
 //   credential. Do not archive the credential file.
 // - Do not wrap the signing step in an unconditional retry loop.
-// - The EXE path is a trusted path on the agent, not a project-controlled
+// - The binary path is a trusted path on the agent, not a project-controlled
 //   property supplied by an untrusted caller.
 
 pipeline {
@@ -40,7 +40,7 @@ pipeline {
                             if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw 'Credential dosyası yok.' }
                             if ((Get-Item -LiteralPath $path).Length -eq 0) { throw 'Credential dosyası boş.' }
                         '''
-                        // The standalone EXE is installed on the isolated agent,
+                        // The standalone binary is installed on the isolated agent,
                         // for example C:\Tools\SealForge\sealforge.exe.
                         bat 'dotnet build Demo.sln -c Release --no-restore -p:SealForgeEnabled=true -p:SealForgeExe=C:\\Tools\\SealForge\\sealforge.exe'
                         // If the consumer uses Visual Studio MSBuild instead of
