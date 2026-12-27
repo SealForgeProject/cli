@@ -31,9 +31,9 @@ The matrix runs on `ubuntu-latest` and `windows-latest` with the SDK pinned in
 4. `publish-release` stages the artifacts under unique flat names
    (`sealforge.<version>.nupkg`, `sealforge-win-x64.exe`, `sealforge-linux-x64`,
    `sealforge-linux-arm64`, `sealforge-osx-arm64`), writes a `SHA256SUMS.txt`
-   covering those names, and creates or updates the GitHub Release for the tag.
-   Release assets share one flat namespace, so the three executables need
-   platform-suffixed names.
+   covering those names, attests the staged assets with build provenance, and
+   creates or updates the GitHub Release for the tag. Release assets share one
+   flat namespace, so the three executables need platform-suffixed names.
 
 The release workflows only run in `SealForgeProject/cli`. Re-running a
 failed job is safe: an already published NuGet version is skipped instead of
@@ -47,6 +47,23 @@ Release with:
 git tag v1.1.0
 git push origin v1.1.0
 ```
+
+## Verifying a release
+
+Release assets are immutable and carry build provenance attestations. Download
+the assets into one directory, check the checksums, then verify the release and
+its files with GitHub CLI:
+
+```bash
+sha256sum -c SHA256SUMS.txt
+gh release verify v1.1.0 --repo SealForgeProject/cli
+gh release verify-asset v1.1.0 sealforge-linux-x64 --repo SealForgeProject/cli
+gh attestation verify sealforge-linux-x64 --repo SealForgeProject/cli
+```
+
+`gh release verify` confirms the release is immutable, `gh release verify-asset`
+confirms a file matches the published release, and `gh attestation verify`
+checks the build provenance issued by the release workflow.
 
 ## NuGet trusted publishing policy
 

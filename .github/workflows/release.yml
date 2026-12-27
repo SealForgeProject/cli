@@ -106,6 +106,8 @@ jobs:
     timeout-minutes: 15
     permissions:
       contents: write
+      id-token: write
+      attestations: write
     steps:
       - name: Download distributions
         uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5
@@ -134,6 +136,17 @@ jobs:
               sealforge-linux-arm64 \
               sealforge-osx-arm64 > SHA256SUMS.txt
           )
+
+      - name: Attest release assets
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4
+        with:
+          subject-path: |
+            release/SHA256SUMS.txt
+            release/sealforge.${{ needs.build.outputs.version }}.nupkg
+            release/sealforge-win-x64.exe
+            release/sealforge-linux-x64
+            release/sealforge-linux-arm64
+            release/sealforge-osx-arm64
 
       - name: Publish release assets
         env:
