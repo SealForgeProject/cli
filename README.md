@@ -62,7 +62,7 @@ dotnet tool run sealforge sign "MyApp.exe" --in-place
 - **Local or global .NET tool:** .NET 10 runtime/SDK; command `sealforge`.
 - **Server:** compatible SealForge server at an HTTPS root URL. The client appends `/api/v1` once and keeps TLS validation enabled.
 - **API client:** `submit`, `status`, and `download` scopes plus an explicit non-zero signing permission UUID (`assignmentId`).
-- **VSTO bundles:** the server must advertise `SealForge-Vsto-Signing: v1`, and the selected permission must support VSTO signing with an RSA certificate. The CLI uploads `.vsto.zip` unchanged and verifies `outputSha256`; the server worker signs and verifies the manifests.
+- **VSTO bundles:** the server must support `.vsto.zip` signing, and the selected permission must use an RSA certificate; the server rejects a non-RSA permission with HTTP 400 before creating a job. The CLI uploads `.vsto.zip` unchanged and verifies `outputSha256`; the server worker signs and verifies the manifests.
 - **Verified output:** live `ReadyForDownload` status must provide a valid 64-character lowercase hexadecimal `outputSha256`. Without it, the CLI exits with code 6, reports the job ID, and does not download or replace the file.
 
 ## Documentation

@@ -9,7 +9,7 @@ The CLI signs one input file per invocation:
 
 All endpoints are under `/api/v1`:
 
-- `GET /api/v1/signing-permissions` — verifies the selected assignment and advertises optional idempotency and VSTO signing support
+- `GET /api/v1/signing-permissions` — verifies the selected assignment and advertises optional idempotency support
 - `POST /api/v1/jobs` — submits one multipart artifact
 - `GET /api/v1/jobs/{jobId}` — polls the same live job
 - `GET /api/v1/jobs/{jobId}/download` — downloads the signed bytes
