@@ -65,19 +65,27 @@ and is valid for one exchange only, so it must be requested immediately before
 
 ## GitHub settings
 
-Mirrored from `SealForgeProject/sealforge` where the plan allows it:
+The public repository mirrors the settings of `SealForgeProject/sealforge`:
 
-- Dependabot alerts and security updates enabled; `.github/dependabot.yml` covers
-  `nuget` and `github-actions` on a weekly schedule.
+- Dependabot alerts and security updates are enabled; `.github/dependabot.yml`
+  covers `nuget` and `github-actions` on a weekly schedule.
 - `.github/rulesets/protect-main.json` and
-  `.github/rulesets/protect-release-tags.json` hold the branch and tag rulesets.
-- The `release` environment is limited to tags matching `v*`.
-- The repository description, homepage (`https://getsealforge.com`) and topics
+  `.github/rulesets/protect-release-tags.json` define the branch and tag
+  rulesets applied on the repository. `main` requires a pull request and the
+  `dotnet test (ubuntu-latest)` / `dotnet test (windows-latest)` status checks;
+  `v*` tags are protected against update and deletion.
+- The `release` environment is limited to tags matching `v*`; there is no
+  manual approval gate.
+- Secret scanning, secret scanning push protection, CodeQL default setup, and
+  private vulnerability reporting are enabled.
+- Actions are limited to GitHub-owned and verified marketplace actions with SHA
+  pinning required; the default `GITHUB_TOKEN` permission is read-only.
+- The repository description, homepage (`https://getsealforge.com`), and topics
   are set in the repository settings. The Rev. 12 social preview
-  (`assets/brand/social-card.png`) is uploaded by hand; GitHub has no API for it.
+  (`assets/brand/social-card.png` in the `site` repository) is uploaded by hand;
+  GitHub has no API for it.
 
-Apply the rulesets when the repository is public or on a plan with rulesets
-(GitHub Free only offers rulesets for public repositories):
+Re-create a deleted ruleset from its definition:
 
 ```bash
 gh api -X POST repos/SealForgeProject/cli/rulesets \
@@ -86,17 +94,8 @@ gh api -X POST repos/SealForgeProject/cli/rulesets \
   --input .github/rulesets/protect-release-tags.json
 ```
 
-Still unavailable on a private repository with GitHub Free:
-
-- rulesets on branches and tags;
-- required reviewers on the `release` environment;
-- secret scanning, secret scanning push protection, and code scanning.
-
-The `release` environment protection rule currently restricts deployments to
-`v*` tags only; there is no manual approval gate until required reviewers are
-available. Enable secret scanning and push protection as soon as those features
-are available. Never store a NuGet API key, signing key, or SealForge API key as
-a repository secret.
+Never store a NuGet API key, signing key, or SealForge API key as a repository
+secret.
 
 ## Artifacts and platform notes
 
