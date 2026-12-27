@@ -113,6 +113,28 @@ jobs:
           name: distributions
           path: artifacts
 
+      - name: Stage release assets
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          set -euo pipefail
+          rm -rf release
+          mkdir -p release
+          cp "artifacts/tool/sealforge.$VERSION.nupkg" "release/sealforge.$VERSION.nupkg"
+          cp artifacts/win-x64/sealforge.exe release/sealforge-win-x64.exe
+          cp artifacts/linux-x64/sealforge release/sealforge-linux-x64
+          cp artifacts/linux-arm64/sealforge release/sealforge-linux-arm64
+          cp artifacts/osx-arm64/sealforge release/sealforge-osx-arm64
+          (
+            cd release
+            sha256sum \
+              "sealforge.$VERSION.nupkg" \
+              sealforge-win-x64.exe \
+              sealforge-linux-x64 \
+              sealforge-linux-arm64 \
+              sealforge-osx-arm64 > SHA256SUMS.txt
+          )
+
       - name: Publish release assets
         env:
           GH_TOKEN: ${{ github.token }}
@@ -120,12 +142,12 @@ jobs:
         run: |
           set -euo pipefail
           assets=(
-            artifacts/SHA256SUMS.txt
-            artifacts/tool/sealforge."$VERSION".nupkg
-            artifacts/win-x64/sealforge.exe
-            artifacts/linux-x64/sealforge
-            artifacts/linux-arm64/sealforge
-            artifacts/osx-arm64/sealforge
+            release/SHA256SUMS.txt
+            release/sealforge."$VERSION".nupkg
+            release/sealforge-win-x64.exe
+            release/sealforge-linux-x64
+            release/sealforge-linux-arm64
+            release/sealforge-osx-arm64
           )
           if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
             gh release upload "$GITHUB_REF_NAME" "${assets[@]}" --clobber

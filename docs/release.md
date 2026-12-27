@@ -28,8 +28,12 @@ The matrix runs on `ubuntu-latest` and `windows-latest` with the SDK pinned in
 3. `publish-nuget` uses the `release` environment and exchanges a GitHub OIDC
    token for a short-lived NuGet API key through `NuGet/login@v1`, then pushes
    `sealforge.<version>.nupkg` to nuget.org with `--skip-duplicate`.
-4. `publish-release` creates the GitHub Release for the tag and uploads the
-   package, the four executables, and `SHA256SUMS.txt`.
+4. `publish-release` stages the artifacts under unique flat names
+   (`sealforge.<version>.nupkg`, `sealforge-win-x64.exe`, `sealforge-linux-x64`,
+   `sealforge-linux-arm64`, `sealforge-osx-arm64`), writes a `SHA256SUMS.txt`
+   covering those names, and creates or updates the GitHub Release for the tag.
+   Release assets share one flat namespace, so the three executables need
+   platform-suffixed names.
 
 The release workflows only run in `SealForgeProject/cli`. Re-running a
 failed job is safe: an already published NuGet version is skipped instead of
@@ -104,6 +108,11 @@ a repository secret.
 - `artifacts/SHA256SUMS.txt` — SHA-256 checksums with paths relative to
   `artifacts/`; verify with `sha256sum -c SHA256SUMS.txt` on Linux/macOS or
   `Get-FileHash` on Windows.
+- GitHub Release assets use flat names (`sealforge.<version>.nupkg`,
+  `sealforge-win-x64.exe`, `sealforge-linux-x64`, `sealforge-linux-arm64`,
+  `sealforge-osx-arm64`) with a matching `SHA256SUMS.txt` (no directory
+  prefixes): download all assets into one directory and run
+  `sha256sum -c SHA256SUMS.txt`.
 
 The current distributions are unsigned: Windows shows SmartScreen prompts for
 unsigned downloads, and macOS quarantines downloaded binaries until the

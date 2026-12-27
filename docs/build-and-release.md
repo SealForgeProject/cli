@@ -50,6 +50,8 @@ Outputs:
 - `artifacts/win-x64/sealforge.exe`, `artifacts/linux-x64/sealforge`, `artifacts/linux-arm64/sealforge`, `artifacts/osx-arm64/sealforge` — self-contained single-file executables
 - `artifacts/SHA256SUMS.txt` — checksums for all of the above (written by the script)
 
+GitHub Releases attach the same files under flat platform-suffixed names (`sealforge.<version>.nupkg`, `sealforge-win-x64.exe`, `sealforge-linux-x64`, `sealforge-linux-arm64`, `sealforge-osx-arm64`) with a matching `SHA256SUMS.txt`; see [Release and CI](release.md).
+
 The executables do not require a .NET installation on the target machine. The tool package targets `net10.0` and requires the .NET 10 runtime.
 
 ## Install the local tool from a trusted feed
