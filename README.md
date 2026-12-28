@@ -77,6 +77,12 @@ For standalone use, run the binary for your platform from its folder or with `se
 - [MSBuild target template](src/SealForge.Cli/Templates/SealForge.Sign.targets), [incremental reference](samples/msbuild/SealForge.Incremental.targets), [sample consumer](samples/msbuild/SampleConsumer/SampleConsumer.csproj), [VSTO pack script](samples/vsto/pack-vsto.ps1), and [Windows command script](samples/windows/sign-artifact.cmd)
 - [SealForge technical documentation](https://github.com/SealForgeProject/sealforge/blob/main/docs/README.md) and [product usage guide](https://getsealforge.com/usage.html)
 
+## Code signing policy
+
+Free code signing provided by [SignPath.io](https://about.signpath.io), certificate by [SignPath Foundation](https://signpath.org).
+
+See [CODE_SIGNING_POLICY.md](CODE_SIGNING_POLICY.md) for the team roles and the privacy policy. The CLI sends information only to the SealForge server you configure and collects no telemetry.
+
 ## Security and license
 
 - Store the API key only in Windows Credential Manager or the file referenced by `SEALFORGE_API_KEY_FILE`. Never place it in command-line arguments, project files, MSBuild properties, tool manifests, or logs.
