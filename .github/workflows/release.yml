@@ -167,6 +167,7 @@ jobs:
           else
             gh release create "$GITHUB_REF_NAME" "${assets[@]}" \
               --title "SealForge CLI $VERSION" \
+              --notes 'The standalone binaries are unsigned. Windows shows SmartScreen prompts for unsigned downloads, and macOS quarantines downloaded binaries until the quarantine attribute is removed (`xattr -d com.apple.quarantine ./sealforge`).' \
               --generate-notes \
               --verify-tag
           fi
