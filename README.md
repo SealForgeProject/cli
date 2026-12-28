@@ -81,10 +81,7 @@ For standalone use, run the binary for your platform from its folder or with `se
 
 Free code signing provided by [SignPath.io](https://about.signpath.io), certificate by [SignPath Foundation](https://signpath.org).
 
-- Committers and reviewers: [SealForgeProject owners](https://github.com/orgs/SealForgeProject/people?query=role%3Aowner) ([@semihkiroglu](https://github.com/semihkiroglu))
-- Approvers: [SealForgeProject owners](https://github.com/orgs/SealForgeProject/people?query=role%3Aowner) ([@semihkiroglu](https://github.com/semihkiroglu))
-
-The CLI sends information only to the SealForge server you configure and collects no telemetry. See [CODE_SIGNING_POLICY.md](CODE_SIGNING_POLICY.md) for the full policy, including the privacy policy.
+See [CODE_SIGNING_POLICY.md](CODE_SIGNING_POLICY.md) for the team roles and the privacy policy. The CLI sends information only to the SealForge server you configure and collects no telemetry.
 
 ## Security and license
 
