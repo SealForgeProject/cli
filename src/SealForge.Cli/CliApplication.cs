@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Reflection;
 using System.Security.Cryptography;
+using System.Text;
 using SealForge.Client;
 
 namespace SealForge.Cli;
@@ -163,6 +164,7 @@ SealForge CLI
 Usage:
   sealforge configure
   sealforge sign <artifact> --in-place [options]
+  sealforge sign <artifact> --output <path> [options]
   sealforge msbuild init [options]
   sealforge --help
   sealforge --version
@@ -172,15 +174,20 @@ Commands:
               in the Windows user profile. The API key is kept in Windows Credential
               Manager, never in config.json.
   sign        Verify the selected signing permission, upload one artifact, wait for
-              its job, download the signed output, verify outputSha256, and atomically
-              replace the input file. Supports .exe, .dll, .msi, .nupkg, and .vsto.zip
-              VSTO/ClickOnce bundles.
+              its job, download the signed output, verify outputSha256, and write it
+              to the chosen destination. Use --in-place to replace the input file or
+              --output to write a separate file. Supports .exe, .dll, .msi, .nupkg,
+              and .vsto.zip VSTO/ClickOnce bundles.
   msbuild     Write or refresh the MSBuild targets file for a consumer repository.
               Run 'sealforge msbuild --help' for options.
 
 Sign options:
-  --in-place                    Required. Replace the input file with the verified
-                                signed output. Without it the file is not sent.
+  --in-place                    Replace the input file with the verified signed
+                                output. Use exactly one of --in-place or --output.
+  --output <path>               Write the verified signed output to a separate path
+                                and leave the input file unchanged. Use exactly one
+                                of --in-place or --output. An existing output file
+                                is replaced only after verification.
   --timeout <hh:mm:ss>          Total timeout from before permission listing through
                                 upload, polling, download, and local verification.
                                 Default 00:15:00. Must be a positive duration.
@@ -195,6 +202,7 @@ Sign options:
 
 Examples:
   sealforge sign "MyApp.exe" --in-place
+  sealforge sign "MyApp.exe" --output "signed/MyApp.exe" --correlation-id build-42
   sealforge sign "MySetup.msi" --in-place --timeout 00:15:00 --correlation-id build-42
   sealforge sign "AddIn.vsto.zip" --in-place
   sealforge sign "Package.nupkg" --in-place
@@ -212,7 +220,7 @@ Configuration:
 
 Verification:
   The client requires outputSha256 in the ReadyForDownload status response and verifies
-  the downloaded bytes before replacing the original file. A server that does not
+  the downloaded bytes before writing the destination. A server that does not
   provide outputSha256 is rejected with the known jobId and without opening a new job.
   Idempotency support (SealForge-Job-Idempotency: v1) is detected independently; without
   it an ambiguous submission is never retried automatically.
@@ -354,6 +362,11 @@ Verification:
         cancellationToken.ThrowIfCancellationRequested();
 
         var fullPath = ValidateInputFile(options);
+        var inPlace = options.OutputPath is null;
+        var targetPath = inPlace ? fullPath : ValidateOutputPath(fullPath, options.OutputPath!);
+        var unchangedTargetMessage = inPlace
+            ? "the original file was not changed"
+            : "the output file was not written";
 
         var configuration = ConfigurationResolver.Resolve(_services);
 
@@ -365,15 +378,16 @@ Verification:
         {
             try
             {
-                operationLock = TargetOperationLock.Acquire(fullPath);
+                operationLock = TargetOperationLock.Acquire(targetPath);
             }
             catch (TargetLockBusyException ex)
             {
-                throw new CliLocalFileException("Another signing operation is already using this file; the original file was not changed.", ex);
+                throw new CliLocalFileException(
+                    $"Another signing operation is already using this {(inPlace ? "file" : "output file")}; {unchangedTargetMessage}.", ex);
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
-                throw new CliLocalFileException("The signing lock could not be acquired; the original file was not changed.", ex);
+                throw new CliLocalFileException($"The signing lock could not be acquired; {unchangedTargetMessage}.", ex);
             }
 
             try
@@ -384,7 +398,8 @@ Verification:
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
-                throw new CliLocalFileException("The input file could not be locked for in-place signing; the original file was not changed.", ex);
+                throw new CliLocalFileException(
+                    $"The input file could not be locked for signing; {unchangedTargetMessage}.", ex);
             }
             if (guardStream.Length == 0)
                 throw new CliUsageException("Input file is empty.");
@@ -402,51 +417,60 @@ Verification:
                 Timeout = options.Timeout,
                 OnVerifiedAsync = async (result, token) =>
                 {
-                    var current = await HashFileAsync(fullPath, token).ConfigureAwait(false);
+                    var current = await HashFileAsync(fullPath, token, unchangedTargetMessage).ConfigureAwait(false);
                     if (current.Length != result.InputLength
                         || !string.Equals(current.Sha256, result.InputSha256, StringComparison.Ordinal))
                     {
-                        throw new CliLocalFileException("The input file changed while signing; the original file was not changed.");
+                        throw new CliLocalFileException($"The input file changed while signing; {unchangedTargetMessage}.");
                     }
                     if (tempPath is null || !File.Exists(tempPath) || new FileInfo(tempPath).Length != result.OutputLength)
-                        throw new CliLocalFileException("The verified temporary download file is missing or incomplete; the original file was not changed.");
+                        throw new CliLocalFileException(
+                            $"The verified temporary download file is missing or incomplete; {unchangedTargetMessage}.");
                     token.ThrowIfCancellationRequested();
                     // Windows MoveFileEx cannot replace a file that still has an open handle; release
-                    // the read guard after the final checks and immediately before the atomic rename.
+                    // the read guard after the final checks and immediately before the atomic move.
                     guardStream?.Dispose();
                     guardStream = null;
                     try
                     {
-                        File.Move(tempPath, fullPath, overwrite: true);
+                        File.Move(tempPath, targetPath, overwrite: true);
                         committed = true;
                     }
                     catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
                     {
-                        throw new CliLocalFileException("The verified signed output could not atomically replace the original file; the original file was not changed.", ex);
+                        var detail = inPlace
+                            ? "The verified signed output could not atomically replace the original file; the original file was not changed."
+                            : "The verified signed output could not be atomically written to the output path; the output file was not written.";
+                        throw new CliLocalFileException(detail, ex);
                     }
                 }
             };
 
             var result = await client.SignAsync(
                 request,
-                signEvent => WriteSignEvent(signEvent),
+                signEvent => WriteSignEvent(signEvent, options.CorrelationId),
                 cancellationToken).ConfigureAwait(false);
 
             try
             {
-                _services.Console.Out.WriteLine($"Signed \"{fullPath}\" (job {result.JobId:D}).");
+                var correlation = ConsoleCorrelationSegment(options.CorrelationId);
+                var correlationSuffix = correlation.Length == 0 ? string.Empty : $", {correlation}";
+                _services.Console.Out.WriteLine($"Signed \"{targetPath}\" (job {result.JobId:D}{correlationSuffix}).");
             }
             catch (Exception ex)
             {
-                throw new CliLocalFileException("The signed output replaced the original file, but writing the success message failed.", ex);
+                var detail = inPlace
+                    ? "The signed output replaced the original file, but writing the success message failed."
+                    : "The signed output was written to the output path, but writing the success message failed; the original file was not changed.";
+                throw new CliLocalFileException(detail, ex);
             }
             return 0;
 
             async ValueTask<Stream> OpenDownloadStreamAsync(CancellationToken token)
             {
                 token.ThrowIfCancellationRequested();
-                var directory = Path.GetDirectoryName(fullPath) ?? ".";
-                var fileName = Path.GetFileName(fullPath);
+                var directory = Path.GetDirectoryName(targetPath) ?? ".";
+                var fileName = Path.GetFileName(targetPath);
                 for (var attempt = 0; attempt < 5; attempt++)
                 {
                     var candidate = Path.Combine(directory, $".{fileName}.sealforge-{Guid.NewGuid():N}.tmp");
@@ -463,10 +487,12 @@ Verification:
                     }
                     catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
                     {
-                        throw new CliLocalFileException("A temporary download file could not be created in the target directory; the original file was not changed.", ex);
+                        throw new CliLocalFileException(
+                            $"A temporary download file could not be created in the target directory; {unchangedTargetMessage}.", ex);
                     }
                 }
-                throw new CliLocalFileException("A unique temporary download file could not be created; the original file was not changed.");
+                throw new CliLocalFileException(
+                    $"A unique temporary download file could not be created; {unchangedTargetMessage}.");
             }
         }
         finally
@@ -494,7 +520,8 @@ Verification:
             bufferSize: 81920, FileOptions.Asynchronous | FileOptions.SequentialScan);
     }
 
-    private static async Task<(string Sha256, long Length)> HashFileAsync(string fullPath, CancellationToken token)
+    private static async Task<(string Sha256, long Length)> HashFileAsync(
+        string fullPath, CancellationToken token, string unchangedTargetMessage)
     {
         try
         {
@@ -519,22 +546,35 @@ Verification:
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            throw new CliLocalFileException("The input file changed or became unreadable while signing; the original file was not changed.", ex);
+            throw new CliLocalFileException(
+                $"The input file changed or became unreadable while signing; {unchangedTargetMessage}.", ex);
         }
     }
 
-    private void WriteSignEvent(SignEvent signEvent)
+    private void WriteSignEvent(SignEvent signEvent, string? correlationId)
     {
         switch (signEvent)
         {
             case JobAcceptedEvent accepted:
+                var correlation = ConsoleCorrelationSegment(correlationId);
+                var correlationPrefix = correlation.Length == 0 ? string.Empty : $" ({correlation})";
                 _services.Console.Out.WriteLine(
-                    $"Job {accepted.JobId:D}: {accepted.Status}{(accepted.Replayed ? " (idempotent replay)" : string.Empty)}{StatusHint(accepted.Status)}");
+                    $"Job {accepted.JobId:D}{correlationPrefix}: {accepted.Status}{(accepted.Replayed ? " (idempotent replay)" : string.Empty)}{StatusHint(accepted.Status)}");
                 break;
             case JobStatusEvent status:
                 _services.Console.Out.WriteLine($"Job {status.JobId:D}: {status.Status}{StatusHint(status.Status)}");
                 break;
         }
+    }
+
+    private static string ConsoleCorrelationSegment(string? correlationId)
+    {
+        if (string.IsNullOrEmpty(correlationId))
+            return string.Empty;
+        var builder = new StringBuilder(correlationId.Length);
+        foreach (var ch in correlationId)
+            builder.Append(char.IsControl(ch) ? ' ' : ch);
+        return "correlation: " + builder;
     }
 
     private static string StatusHint(string status) => status switch
@@ -549,9 +589,11 @@ Verification:
     private static SignOptions ParseSignArguments(string[] args)
     {
         if (args.Length == 0)
-            throw new CliUsageException("sign requires an input file and --in-place.");
+            throw new CliUsageException("sign requires an input file and --in-place or --output.");
 
         var inPlace = false;
+        string? outputPath = null;
+        var outputSeen = false;
         var timeout = TimeSpan.FromMinutes(15);
         string? correlationId = null;
         var correlationSeen = false;
@@ -599,6 +641,14 @@ Verification:
                         throw new CliUsageException("--in-place does not take a value.");
                     inPlace = true;
                     break;
+                case "--output":
+                    if (outputSeen)
+                        throw new CliUsageException("--output may be specified only once.");
+                    outputSeen = true;
+                    outputPath = inlineValue ?? NextValue(args, ref i, "--output");
+                    if (string.IsNullOrWhiteSpace(outputPath))
+                        throw new CliUsageException("--output requires a non-empty path.");
+                    break;
                 case "--timeout":
                     var timeoutValue = inlineValue ?? NextValue(args, ref i, "--timeout");
                     if (!TimeSpan.TryParse(timeoutValue, CultureInfo.InvariantCulture, out timeout) || timeout <= TimeSpan.Zero)
@@ -627,8 +677,10 @@ Verification:
 
         if (positionals.Count != 1)
             throw new CliUsageException("A single input file path is required.");
-        if (!inPlace)
-            throw new CliUsageException("The --in-place option is required; the input file was not sent.");
+        if (inPlace && outputPath is not null)
+            throw new CliUsageException("Use either --in-place or --output, not both.");
+        if (!inPlace && outputPath is null)
+            throw new CliUsageException("The --in-place or --output option is required; the input file was not sent.");
 
         NupkgSelection selection;
         if (extensionValues.Count > 0 && entryValues.Count > 0)
@@ -646,7 +698,7 @@ Verification:
             throw new CliUsageException(ex.Message);
         }
 
-        return new SignOptions(positionals[0], timeout, correlationId, selection);
+        return new SignOptions(positionals[0], outputPath, timeout, correlationId, selection);
     }
 
     private static string NextValue(string[] args, ref int index, string optionName)
@@ -654,6 +706,30 @@ Verification:
         if (index + 1 >= args.Length)
             throw new CliUsageException($"{optionName} requires a value.");
         return args[++index];
+    }
+
+    private static string ValidateOutputPath(string inputFullPath, string outputPath)
+    {
+        string fullPath;
+        try
+        {
+            fullPath = Path.GetFullPath(outputPath);
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            throw new CliUsageException("The output path is invalid.");
+        }
+        var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        if (string.Equals(fullPath, inputFullPath, comparison))
+            throw new CliUsageException("The output path must be different from the input path; use --in-place to replace the input.");
+        if (Directory.Exists(fullPath))
+            throw new CliUsageException("The output path is a directory, not a file.");
+        if (string.IsNullOrEmpty(Path.GetFileName(fullPath)))
+            throw new CliUsageException("The output path must name a file.");
+        var directory = Path.GetDirectoryName(fullPath);
+        if (string.IsNullOrEmpty(directory) || !Directory.Exists(directory))
+            throw new CliUsageException("The output directory does not exist.");
+        return fullPath;
     }
 
     private static string ValidateInputFile(SignOptions options)
@@ -704,6 +780,7 @@ Verification:
 
     private sealed record SignOptions(
         string InputPath,
+        string? OutputPath,
         TimeSpan Timeout,
         string? CorrelationId,
         NupkgSelection InnerSelection);

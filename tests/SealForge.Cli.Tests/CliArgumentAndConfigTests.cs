@@ -112,6 +112,58 @@ public class CliArgumentAndConfigTests
                 var file = ctx.CreateFile("AddIn.vsto.zip", CliTestData.Original);
                 return (new[] { "sign", file, "--in-place", "--inner-entry", "lib/A.dll" },
                     () => Assert.Equal(CliTestData.Original, File.ReadAllBytes(file)));
+            }),
+            ("both --in-place and --output", ctx =>
+            {
+                var file = ctx.CreateFile("both.exe", CliTestData.Original);
+                var output = Path.Combine(ctx.TempRoot, "out", "both.exe");
+                Directory.CreateDirectory(Path.GetDirectoryName(output)!);
+                return (new[] { "sign", file, "--in-place", "--output", output },
+                    () =>
+                    {
+                        Assert.Equal(CliTestData.Original, File.ReadAllBytes(file));
+                        Assert.False(File.Exists(output));
+                    });
+            }),
+            ("output path equals input", ctx =>
+            {
+                var file = ctx.CreateFile("same.exe", CliTestData.Original);
+                return (new[] { "sign", file, "--output", file },
+                    () => Assert.Equal(CliTestData.Original, File.ReadAllBytes(file)));
+            }),
+            ("output path is a directory", ctx =>
+            {
+                var file = ctx.CreateFile("dirout.exe", CliTestData.Original);
+                var dir = Path.Combine(ctx.TempRoot, "existing-dir");
+                Directory.CreateDirectory(dir);
+                return (new[] { "sign", file, "--output", dir },
+                    () => Assert.Equal(CliTestData.Original, File.ReadAllBytes(file)));
+            }),
+            ("output directory missing", ctx =>
+            {
+                var file = ctx.CreateFile("missingdir.exe", CliTestData.Original);
+                var output = Path.Combine(ctx.TempRoot, "missing", "out.exe");
+                return (new[] { "sign", file, "--output", output },
+                    () => Assert.Equal(CliTestData.Original, File.ReadAllBytes(file)));
+            }),
+            ("duplicate --output", ctx =>
+            {
+                var file = ctx.CreateFile("dup.exe", CliTestData.Original);
+                var first = Path.Combine(ctx.TempRoot, "first.exe");
+                var second = Path.Combine(ctx.TempRoot, "second.exe");
+                return (new[] { "sign", file, "--output", first, "--output", second },
+                    () =>
+                    {
+                        Assert.Equal(CliTestData.Original, File.ReadAllBytes(file));
+                        Assert.False(File.Exists(first));
+                        Assert.False(File.Exists(second));
+                    });
+            }),
+            ("empty --output", ctx =>
+            {
+                var file = ctx.CreateFile("emptyout.exe", CliTestData.Original);
+                return (new[] { "sign", file, "--output=" },
+                    () => Assert.Equal(CliTestData.Original, File.ReadAllBytes(file)));
             })
         };
 
