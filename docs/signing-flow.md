@@ -46,7 +46,7 @@ The multipart form contains one `artifact` file part using only the file name an
 
 Unknown statuses, malformed responses, missing job IDs, and mismatched job IDs fail closed.
 
-## Output verification and file replacement
+## Output verification and destination write
 
 When the live status is `ReadyForDownload`, `outputSha256` must be a 64-character lowercase hexadecimal SHA-256 value. It is read only from that status response. If it is missing or invalid, the command exits with code 6, reports the known `jobId`, does not download, does not create another job, and leaves the input file and any existing output file unchanged.
 
@@ -78,7 +78,7 @@ The single timeout budget starts before the permission request and covers upload
 ## VSTO / ClickOnce bundles
 
 - A `.vsto.zip` input is accepted by the compound suffix on the full file name. A plain `.zip` is rejected locally and by the server; inner-signing options remain valid only for `.nupkg`.
-- A `.vsto.zip` input is uploaded through the same flow as other artifacts. The selected permission's certificate must be RSA; the server rejects a non-RSA permission with HTTP 400 before creating a job, and the command exits with code 4 without modifying the input file.
+- A `.vsto.zip` input is uploaded through the same flow as other artifacts. The selected permission's certificate must be RSA; the server rejects a non-RSA permission with HTTP 400 before creating a job, and the command exits with code 4 without writing the destination.
 - The CLI treats the bundle as one opaque artifact: it uploads the bytes unchanged, polls the job, checks the downloaded `outputSha256`, and writes the verified output to the chosen destination (`--in-place` replaces the input; `--output <path>` leaves the input unchanged). It does not pack folders, parse ZIP entries, or verify XML manifests locally.
 - The server worker signs both manifests, updates payload hashes and the deployment manifest dependency, adds RFC 3161 timestamps, and verifies the result before `ReadyForDownload`. See [VSTO / ClickOnce](vsto.md) for preparing the bundle.
 
