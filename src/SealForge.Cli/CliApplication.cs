@@ -204,6 +204,7 @@ Sign options:
                                 upload, polling, download, and local verification.
                                 Default 00:15:00. Must be a positive duration.
   --correlation-id <value>      Optional clientCorrelationId, at most 255 characters.
+                                Echoed in the job-accepted, success, and error lines.
   --inner-extensions <list>     For .nupkg only: comma-separated .exe/.dll extensions
                                 to sign inside the package. Values are normalized,
                                 deduplicated, and sent as separate innerExtensions
