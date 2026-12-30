@@ -701,7 +701,7 @@ public class CliSignTests
         var text = ctx.Console.OutWriter.ToString();
         Assert.Equal(2, CountOccurrences(text, "correlation: build-42"));
         Assert.Contains("(correlation: build-42): Queued", text);
-        Assert.Contains($"Signed \"{output}\" (job {CliTestContext.JobId:D}, correlation: build-42).", text);
+        Assert.Contains($"Signed \"{Path.GetFullPath(output)}\" (job {CliTestContext.JobId:D}, correlation: build-42).", text);
     }
 
     [Fact]
