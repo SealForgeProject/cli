@@ -188,6 +188,24 @@ public class CliSignTests
         Assert.Equal(TimeSpan.Zero, ctx.Time.GetUtcNow() - new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero));
     }
 
+    [Fact]
+    public async Task Sign_AuthFailure_ErrorOutputIncludesSanitizedCorrelationId()
+    {
+        using var ctx = new CliTestContext(_ => TestHttp.Json(403, "{\"error\":\"denied\"}"));
+        ctx.ConfigureEnvironment();
+        var path = ctx.CreateFile("MyApp.exe", CliTestData.Original);
+
+        var exit = await ctx.App.RunAsync(
+            new[] { "sign", path, "--in-place", "--correlation-id", "build\n42" });
+
+        Assert.Equal(3, exit);
+        var err = ctx.Console.ErrorWriter.ToString();
+        Assert.Contains("(correlation: build 42)", err);
+        Assert.DoesNotContain("build\n42", err);
+        Assert.Equal(CliTestData.Original, File.ReadAllBytes(path));
+        Assert.Single(ctx.Handler.Requests);
+    }
+
     [Theory]
     [InlineData("Failed", 5, "VERIFY_FAILED")]
     [InlineData("Rejected", 5, "ADMIN_REJECTED")]
@@ -643,6 +661,130 @@ public class CliSignTests
         Assert.Equal(CliTestData.Signed, File.ReadAllBytes(path));
         Assert.DoesNotContain("was not changed", ctx.Console.ErrorWriter.ToString(), StringComparison.OrdinalIgnoreCase);
         AssertNoTempFiles(path);
+    }
+
+    [Fact]
+    public async Task Sign_Output_WritesVerifiedFileAndLeavesInputUnchanged()
+    {
+        using var ctx = new CliTestContext(CliTestContext.SuccessFlow);
+        ctx.ConfigureEnvironment();
+        var input = ctx.CreateFile("MyApp.exe", CliTestData.Original);
+        var output = Path.Combine(ctx.TempRoot, "signed", "MyApp.signed.exe");
+        Directory.CreateDirectory(Path.GetDirectoryName(output)!);
+
+        var exit = await ctx.App.RunAsync(new[] { "sign", input, "--output", output });
+
+        Assert.Equal(0, exit);
+        Assert.Equal(CliTestData.Original, File.ReadAllBytes(input));
+        Assert.Equal(CliTestData.Signed, File.ReadAllBytes(output));
+        AssertNoTempFiles(output);
+        Assert.Contains(output, ctx.Console.OutWriter.ToString());
+        Assert.Contains(CliTestContext.JobId.ToString("D"), ctx.Console.OutWriter.ToString());
+        Assert.DoesNotContain("correlation:", ctx.Console.OutWriter.ToString(), StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task Sign_Output_ReplacesExistingOutputAndPrintsCorrelationIdTwice()
+    {
+        using var ctx = new CliTestContext(CliTestContext.SuccessFlow);
+        ctx.ConfigureEnvironment();
+        var input = ctx.CreateFile("MyApp.exe", CliTestData.Original);
+        var output = ctx.CreateFile("signed/MyApp.exe", Encoding.UTF8.GetBytes("old-output"));
+
+        var exit = await ctx.App.RunAsync(
+            new[] { "sign", input, "--output", output, "--correlation-id", "build-42" });
+
+        Assert.Equal(0, exit);
+        Assert.Equal(CliTestData.Original, File.ReadAllBytes(input));
+        Assert.Equal(CliTestData.Signed, File.ReadAllBytes(output));
+        AssertNoTempFiles(output);
+        var text = ctx.Console.OutWriter.ToString();
+        Assert.Equal(2, CountOccurrences(text, "correlation: build-42"));
+        Assert.Contains("(correlation: build-42): Queued", text);
+        Assert.Contains($"Signed \"{Path.GetFullPath(output)}\" (job {CliTestContext.JobId:D}, correlation: build-42).", text);
+    }
+
+    [Fact]
+    public async Task Sign_Output_VerificationFailurePreservesInputAndExistingOutput()
+    {
+        using var ctx = new CliTestContext(request =>
+        {
+            if (request.Uri.AbsolutePath == "/api/v1/signing-permissions") return CliTestContext.PermissionsResponse();
+            if (request.Method == HttpMethod.Post) return CliTestContext.CreatedResponse();
+            if (request.Uri.AbsolutePath == $"/api/v1/jobs/{CliTestContext.JobId:D}")
+                return CliTestContext.ReadyResponse(CliTestData.Signed);
+            if (request.Uri.AbsolutePath == $"/api/v1/jobs/{CliTestContext.JobId:D}/download")
+                return TestHttp.Binary(200, CliTestData.Original);
+            throw new Xunit.Sdk.XunitException("Unexpected");
+        });
+        ctx.ConfigureEnvironment();
+        var input = ctx.CreateFile("MyApp.exe", CliTestData.Original);
+        var existing = Encoding.UTF8.GetBytes("existing-output");
+        var output = ctx.CreateFile("signed/MyApp.exe", existing);
+
+        var exit = await ctx.App.RunAsync(new[] { "sign", input, "--output", output });
+
+        Assert.Equal(6, exit);
+        Assert.Equal(CliTestData.Original, File.ReadAllBytes(input));
+        Assert.Equal(existing, File.ReadAllBytes(output));
+        AssertNoTempFiles(output);
+        Assert.Contains(CliTestContext.JobId.ToString("D"), ctx.Console.ErrorWriter.ToString());
+    }
+
+    [Fact]
+    public async Task Sign_ParallelOutputCallsOnSameTarget_OneFailsBeforeHttpAndLeavesExistingOutput()
+    {
+        using var ctx = new CliTestContext(CliTestContext.SuccessFlow);
+        var input = ctx.CreateFile("MyApp.exe", CliTestData.Original);
+        var existing = Encoding.UTF8.GetBytes("existing-output");
+        var output = ctx.CreateFile("signed/MyApp.exe", existing);
+        using var gate = new ManualResetEventSlim(false);
+        using var entered = new ManualResetEventSlim(false);
+        var blockingHandler = new ScriptedHandler(request =>
+        {
+            if (request.Uri.AbsolutePath == "/api/v1/signing-permissions")
+            {
+                entered.Set();
+                gate.Wait(TimeSpan.FromSeconds(10));
+                return CliTestContext.PermissionsResponse();
+            }
+            return CliTestContext.SuccessFlow(request);
+        });
+        var blockingHttp = new HttpClient(blockingHandler) { Timeout = Timeout.InfiniteTimeSpan };
+        var console1 = new FakeConsole();
+        var console2 = new FakeConsole();
+        var app1 = new CliApplication(new CliServices
+        {
+            Console = console1, Environment = ctx.Env, ProfileStore = new CountingProfileStore(new JsonProfileStore(ctx.ProfilePath)),
+            CredentialStore = ctx.Credentials, HttpClient = blockingHttp, TimeProvider = ctx.Time, ClientOptions = new SealForgeClientOptions()
+        });
+        var app2Http = new HttpClient(new ScriptedHandler(_ => throw new Xunit.Sdk.XunitException("Second call must not reach HTTP")));
+        var app2 = new CliApplication(new CliServices
+        {
+            Console = console2, Environment = ctx.Env, ProfileStore = new CountingProfileStore(new JsonProfileStore(ctx.ProfilePath)),
+            CredentialStore = ctx.Credentials, HttpClient = app2Http, TimeProvider = ctx.Time, ClientOptions = new SealForgeClientOptions()
+        });
+        ctx.ConfigureEnvironment();
+
+        try
+        {
+            var task1 = Task.Run(() => app1.RunAsync(new[] { "sign", input, "--output", output }));
+            Assert.True(entered.Wait(TimeSpan.FromSeconds(10)));
+            var exit2 = await app2.RunAsync(new[] { "sign", input, "--output", output });
+            Assert.Equal(6, exit2);
+            Assert.Equal(existing, File.ReadAllBytes(output));
+            gate.Set();
+            Assert.Equal(0, await task1);
+            Assert.Equal(CliTestData.Original, File.ReadAllBytes(input));
+            Assert.Equal(CliTestData.Signed, File.ReadAllBytes(output));
+            AssertNoTempFiles(output);
+        }
+        finally
+        {
+            gate.Set();
+            blockingHttp.Dispose();
+            app2Http.Dispose();
+        }
     }
 
     private sealed class PosixOnlyFactAttribute : FactAttribute

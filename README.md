@@ -13,7 +13,7 @@
 
 [SealForge](https://getsealforge.com) · [Technical docs](https://github.com/SealForgeProject/sealforge/blob/main/docs/README.md) · [Configuration](docs/configuration.md) · [MSBuild](docs/msbuild.md) · [Jenkins](docs/jenkins.md)
 
-SealForge CLI signs one Windows artifact through a compatible SealForge server. It verifies the selected signing permission, waits for the job, checks the downloaded output against `outputSha256`, and replaces the original file atomically only after verification.
+SealForge CLI signs one Windows artifact through a compatible SealForge server. It verifies the selected signing permission, waits for the job, checks the downloaded output against `outputSha256`, and writes the verified output atomically: `--in-place` replaces the input file, while `--output <path>` writes a separate signed file and leaves the input unchanged.
 
 Supported inputs: `.exe`, `.dll`, `.msi`, `.nupkg`, and `.vsto.zip` (VSTO/ClickOnce manifest bundles); one artifact per invocation.
 
@@ -54,20 +54,21 @@ Local .NET tool:
 dotnet tool run sealforge sign "MyApp.exe" --in-place
 ```
 
-For standalone use, run the binary for your platform from its folder or with `sealforge` on `PATH`. `--in-place` is required: the verified signed output replaces the input file. Use `sealforge --help` for timeout, correlation ID, and NUPKG inner-signing options. For a VSTO/ClickOnce add-in, sign its `.vsto.zip` bundle the same way; see [VSTO / ClickOnce](docs/vsto.md).
+For standalone use, run the binary for your platform from its folder or with `sealforge` on `PATH`. Use `--in-place` to replace the input file with the verified signed output, or `--output <path>` to write a separate signed file and leave the input unchanged; choose exactly one. Use `sealforge --help` for timeout, correlation ID, and NUPKG inner-signing options. For a VSTO/ClickOnce add-in, sign its `.vsto.zip` bundle the same way; see [VSTO / ClickOnce](docs/vsto.md).
 
 ## Requirements
 
 - **Standalone binaries:** self-contained single-file binaries for Windows x64, Linux x64, Linux ARM64, and macOS ARM64; no .NET installation required.
 - **Local or global .NET tool:** .NET 10 runtime/SDK; command `sealforge`.
-- **Server:** compatible SealForge server at an HTTPS root URL. The client appends `/api/v1` once and keeps TLS validation enabled.
+- **Server:** compatible SealForge server at an HTTPS root URL. The client appends `/api/v1` once and keeps TLS validation enabled. CLI 1.x supports Server 1.x; server minor and patch releases stay compatible. See [Compatibility](docs/compatibility.md).
 - **API client:** `submit`, `status`, and `download` scopes plus an explicit non-zero signing permission UUID (`assignmentId`).
 - **VSTO bundles:** the server must support `.vsto.zip` signing, and the selected permission must use an RSA certificate; the server rejects a non-RSA permission with HTTP 400 before creating a job. The CLI uploads `.vsto.zip` unchanged and verifies `outputSha256`; the server worker signs and verifies the manifests.
-- **Verified output:** live `ReadyForDownload` status must provide a valid 64-character lowercase hexadecimal `outputSha256`. Without it, the CLI exits with code 6, reports the job ID, and does not download or replace the file.
+- **Verified output:** live `ReadyForDownload` status must provide a valid 64-character lowercase hexadecimal `outputSha256`. Without it, the CLI exits with code 6, reports the job ID, and does not download or write the destination.
 
 ## Documentation
 
 - [Configuration](docs/configuration.md): profile, environment variables, and credential rules
+- [Compatibility](docs/compatibility.md): CLI and server version support
 - [Signing flow](docs/signing-flow.md): retries, statuses, verification, file safety, and exit codes
 - [VSTO / ClickOnce](docs/vsto.md): bundle layout, packing, permission requirements, and signing flow
 - [Build and distribution](docs/build-and-release.md): build from source, release packaging, and tool installation

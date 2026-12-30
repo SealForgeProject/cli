@@ -1,6 +1,6 @@
 # VSTO / ClickOnce
 
-SealForge signs a VSTO add-in's ClickOnce manifests as one `.vsto.zip` bundle. The CLI is a transport client: it uploads the bundle unchanged, waits for the job, checks `outputSha256`, and atomically replaces the input. The server worker signs and verifies the manifests.
+SealForge signs a VSTO add-in's ClickOnce manifests as one `.vsto.zip` bundle. The CLI is a transport client: it uploads the bundle unchanged, waits for the job, checks `outputSha256`, and writes the verified bundle to the chosen destination (`--in-place` replaces the input; `--output <path>` writes a separate file). The server worker signs and verifies the manifests.
 
 ```powershell
 sealforge sign "AddIn.vsto.zip" --in-place
@@ -42,7 +42,7 @@ Adjust the script path, `$(PublishDir)`, and output path to the consumer project
 
 ## Verification and trust
 
-The server worker verifies both manifest signatures, RFC 3161 timestamps, payload sizes/hashes, publisher identity fields, and the deployment manifest dependency before the job becomes `ReadyForDownload`; the CLI verifies the downloaded bundle against `outputSha256` before replacing the input. Exit codes and file-safety behavior are the same as [Signing flow](signing-flow.md).
+The server worker verifies both manifest signatures, RFC 3161 timestamps, payload sizes/hashes, publisher identity fields, and the deployment manifest dependency before the job becomes `ReadyForDownload`; the CLI verifies the downloaded bundle against `outputSha256` before writing the destination (`--in-place` replaces the input; `--output <path>` leaves the input unchanged). Exit codes and file-safety behavior are the same as [Signing flow](signing-flow.md).
 
 For a manual Windows compatibility check, run `mage.exe -Verify` on the extracted manifests and assert its output text: `mage` exits with 0 for both valid and invalid signatures. `mage -Verify` does not check payload hashes, license hashes, or the certificate chain, so it is not a substitute for the server verification.
 
