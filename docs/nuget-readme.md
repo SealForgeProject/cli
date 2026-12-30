@@ -2,9 +2,9 @@
 
 **Sign code, keep your keys.**
 
-`sealforge` is the .NET tool package for signing one artifact through a self-hosted SealForge server. It signs `.exe`, `.dll`, `.msi`, `.nupkg`, and `.vsto.zip` files in place after downloading and verifying the signed output against `outputSha256`.
+`sealforge` is the .NET tool package for signing one artifact through a self-hosted SealForge server. It signs `.exe`, `.dll`, `.msi`, `.nupkg`, and `.vsto.zip` files after downloading and verifying the signed output against `outputSha256`; `--in-place` replaces the input file and `--output <path>` writes a separate signed file while leaving the input unchanged.
 
-Requires the .NET 10 SDK or runtime and runs on Windows, Linux, and macOS.
+Requires the .NET 10 SDK or runtime and runs on Windows, Linux, and macOS. SealForge CLI 1.x supports SealForge Server 1.x over `/api/v1`; see [Compatibility](https://github.com/SealForgeProject/cli/blob/main/docs/compatibility.md).
 
 ## Use
 
@@ -48,7 +48,7 @@ if ($LASTEXITCODE -ne 0) { throw 'SealForge tool restore failed; sign was not ru
 dotnet tool run sealforge sign "MyApp.exe" --in-place
 ```
 
-Use `sealforge --help` for commands and options, including timeout, correlation ID, and NUPKG inner file selection.
+Use `--in-place` or `--output <path>`, exactly one per invocation. Use `sealforge --help` for commands and options, including timeout, correlation ID, and NUPKG inner file selection.
 
 For a VSTO/ClickOnce add-in, sign its `.vsto.zip` bundle with the same command:
 
@@ -81,7 +81,7 @@ If none is defined, the `sealforge configure` profile (Windows only) supplies th
 
 ## Security
 
-Never put the API key in command-line arguments, project files, a tool manifest, or logs. TLS validation stays enabled, redirects are disabled for credential-bearing requests, and the downloaded bytes are verified before replacement. Failure before replacement preserves the input file; if confirmation output fails after a successful replacement, the command returns exit code 6 and the verified signed file remains in place.
+Never put the API key in command-line arguments, project files, a tool manifest, or logs. TLS validation stays enabled, redirects are disabled for credential-bearing requests, and the downloaded bytes are verified before writing the destination. Failure before the atomic write preserves the input file and any existing output file; if confirmation output fails after a successful write, the command returns exit code 6 and the verified signed file remains in place.
 
 ## License
 

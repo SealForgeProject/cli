@@ -1,6 +1,6 @@
 # Build and distribution
 
-The repository produces the following distributions from the same source and one version value:
+The repository produces the following distributions from the same source and the version in `Directory.Build.props`:
 
 1. `sealforge` local/global .NET tool package (`sealforge` command)
 2. Self-contained single-file binaries for Windows x64 (`sealforge.exe`), Linux x64, Linux ARM64, and macOS ARM64 (`sealforge`)
@@ -24,29 +24,28 @@ if ($LASTEXITCODE -ne 0) { throw 'dotnet test failed.' }
 
 ## Produce all distributions
 
-Pass one version to the release build script:
+Set `<VersionPrefix>` (and optionally `<VersionSuffix>`) in `Directory.Build.props`; that file is the single version source. The release build script reads it and builds every distribution with it:
 
 ```powershell
-pwsh ./scripts/build-release.ps1 -Version 1.1.0
+pwsh ./scripts/build-release.ps1
 if ($LASTEXITCODE -ne 0) { throw 'Release build failed.' }
 ```
 
-Equivalent commands:
+Equivalent commands (MSBuild reads `Directory.Build.props` automatically):
 
 ```powershell
 $project = 'src/SealForge.Cli/SealForge.Cli.csproj'
-$version = '1.1.0'
-dotnet pack $project -c Release -p:Version=$version -o artifacts/tool
+dotnet pack $project -c Release -o artifacts/tool
 if ($LASTEXITCODE -ne 0) { throw 'Tool paketi üretilemedi.' }
 foreach ($rid in 'win-x64', 'linux-x64', 'linux-arm64', 'osx-arm64') {
-    dotnet publish $project -c Release -r $rid --self-contained true -p:Version=$version -p:PackAsTool=false -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=embedded -o "artifacts/$rid"
+    dotnet publish $project -c Release -r $rid --self-contained true -p:PackAsTool=false -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=embedded -o "artifacts/$rid"
     if ($LASTEXITCODE -ne 0) { throw "Standalone binary build failed for $rid." }
 }
 ```
 
 Outputs:
 
-- `artifacts/tool/sealforge.1.1.0.nupkg` — tool package with `SealForge.Client.dll` in its payload
+- `artifacts/tool/sealforge.<version>.nupkg` — tool package with `SealForge.Client.dll` in its payload; `<version>` is the evaluated version from `Directory.Build.props`
 - `artifacts/win-x64/sealforge.exe`, `artifacts/linux-x64/sealforge`, `artifacts/linux-arm64/sealforge`, `artifacts/osx-arm64/sealforge` — self-contained single-file binaries
 - `artifacts/SHA256SUMS.txt` — checksums for all of the above (written by the script)
 
@@ -59,7 +58,7 @@ The standalone binaries do not require a .NET installation on the target machine
 Keep an existing manifest and use an approved NuGet configuration and the version produced by the build. Add the tool only when it is missing; restore it when already registered. Use the approved NuGet configuration for both operations:
 
 ```powershell
-$version = '1.1.0'
+$version = '<version>'
 $NuGetConfig = 'C:\path\to\approved\NuGet.Config'
 $manifest = '.config/dotnet-tools.json'
 if (-not (Test-Path $manifest) -and (Test-Path 'dotnet-tools.json')) {
