@@ -188,6 +188,24 @@ public class CliSignTests
         Assert.Equal(TimeSpan.Zero, ctx.Time.GetUtcNow() - new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero));
     }
 
+    [Fact]
+    public async Task Sign_AuthFailure_ErrorOutputIncludesSanitizedCorrelationId()
+    {
+        using var ctx = new CliTestContext(_ => TestHttp.Json(403, "{\"error\":\"denied\"}"));
+        ctx.ConfigureEnvironment();
+        var path = ctx.CreateFile("MyApp.exe", CliTestData.Original);
+
+        var exit = await ctx.App.RunAsync(
+            new[] { "sign", path, "--in-place", "--correlation-id", "build\n42" });
+
+        Assert.Equal(3, exit);
+        var err = ctx.Console.ErrorWriter.ToString();
+        Assert.Contains("(correlation: build 42)", err);
+        Assert.DoesNotContain("build\n42", err);
+        Assert.Equal(CliTestData.Original, File.ReadAllBytes(path));
+        Assert.Single(ctx.Handler.Requests);
+    }
+
     [Theory]
     [InlineData("Failed", 5, "VERIFY_FAILED")]
     [InlineData("Rejected", 5, "ADMIN_REJECTED")]

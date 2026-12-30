@@ -16,7 +16,7 @@ All endpoints are under `/api/v1`:
 - `GET /api/v1/jobs/{jobId}/download` — downloads the signed bytes
 - `POST /api/v1/jobs/{jobId}/cancel` — used at most once when cancelling or timing out an active known job
 
-The multipart form contains one `artifact` file part using only the file name and bytes, one canonical `assignmentId`, optional `clientCorrelationId`, and either repeated `innerExtensions`/`innerEntries` selector fields or neither. `artifactType` is never sent. No `/health` request is made before signing. When `--correlation-id` is supplied, the CLI echoes it in the job-accepted line and in the final success line; status poll lines print only the job ID.
+The multipart form contains one `artifact` file part using only the file name and bytes, one canonical `assignmentId`, optional `clientCorrelationId`, and either repeated `innerExtensions`/`innerEntries` selector fields or neither. `artifactType` is never sent. No `/health` request is made before signing. When `--correlation-id` is supplied, the CLI echoes it in the job-accepted line, the final success line, and any later error summary; status poll lines print only the job ID.
 
 ## Destination
 

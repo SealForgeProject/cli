@@ -9,6 +9,7 @@ namespace SealForge.Cli;
 public sealed class CliApplication
 {
     private readonly CliServices _services;
+    private string? _activeSignCorrelationId;
 
     public CliApplication(CliServices services)
     {
@@ -20,6 +21,7 @@ public sealed class CliApplication
         args ??= Array.Empty<string>();
         var isSign = args.Length > 0 && string.Equals(args[0], "sign", StringComparison.Ordinal);
         var isConfigure = args.Length > 0 && string.Equals(args[0], "configure", StringComparison.Ordinal);
+        _activeSignCorrelationId = null;
         try
         {
             return await RunCoreAsync(args, cancellationToken).ConfigureAwait(false);
@@ -63,6 +65,10 @@ public sealed class CliApplication
         {
             WriteFailure("An unexpected error occurred.", isSign, isConfigure);
             return 6;
+        }
+        finally
+        {
+            _activeSignCorrelationId = null;
         }
     }
 
@@ -134,8 +140,14 @@ public sealed class CliApplication
     private void WriteFailure(string message, bool isSign, bool isConfigure, bool appendConfigurationPreserved = true)
     {
         var summary = (message ?? string.Empty).ReplaceLineEndings(" ").Trim();
-        if (isSign && !summary.Contains("original file", StringComparison.OrdinalIgnoreCase))
-            summary += " The original file was not changed.";
+        if (isSign)
+        {
+            var correlation = ConsoleCorrelationSegment(_activeSignCorrelationId);
+            if (correlation.Length > 0 && !summary.Contains(correlation, StringComparison.OrdinalIgnoreCase))
+                summary += $" ({correlation}).";
+            if (!summary.Contains("original file", StringComparison.OrdinalIgnoreCase))
+                summary += " The original file was not changed.";
+        }
         if (isConfigure && appendConfigurationPreserved && !summary.Contains("preserved", StringComparison.OrdinalIgnoreCase))
             summary += " Existing configuration was preserved.";
         if (summary.Length == 0) summary = "Command failed.";
@@ -359,6 +371,7 @@ Verification:
     private async Task<int> RunSignAsync(string[] args, CancellationToken cancellationToken)
     {
         var options = ParseSignArguments(args.Skip(1).ToArray());
+        _activeSignCorrelationId = options.CorrelationId;
         cancellationToken.ThrowIfCancellationRequested();
 
         var fullPath = ValidateInputFile(options);
