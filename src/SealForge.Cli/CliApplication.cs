@@ -161,8 +161,8 @@ public sealed class CliApplication
         var version = informational?.Split('+')[0];
         if (string.IsNullOrWhiteSpace(version))
         {
-            var v = assembly.GetName().Version ?? new Version(0, 1, 0);
-            version = $"{v.Major}.{v.Minor}.{v.Build}";
+            var v = assembly.GetName().Version;
+            version = v is null ? "0.0.0" : $"{v.Major}.{v.Minor}.{Math.Max(v.Build, 0)}";
         }
         return $"sealforge {version}";
     }
