@@ -126,8 +126,10 @@ public class ClientLimitsAndSelectionTests
         });
         var task = client.GetSigningPermissionsAsync(new SealForgeConnection(BaseUri, ApiKey), timeout: TimeSpan.FromMinutes(1));
         await AsyncWait.UntilAsync(() => calls == 1);
+        await AsyncWait.UntilAsync(() => time.NextDueIn <= TimeSpan.FromSeconds(2));
         time.Advance(TimeSpan.FromSeconds(2));
         await AsyncWait.UntilAsync(() => calls == 2);
+        await AsyncWait.UntilAsync(() => time.NextDueIn <= TimeSpan.FromSeconds(4));
         time.Advance(TimeSpan.FromSeconds(4));
         var ex = await Assert.ThrowsAsync<SealForgeException>(() => task);
         Assert.Equal(SealForgeFailureKind.Api, ex.Kind);

@@ -30,6 +30,20 @@ public sealed class ManualTimeProvider : TimeProvider
         return timer;
     }
 
+    /// <summary>Time from now until the earliest scheduled timer, or <see cref="TimeSpan.MaxValue"/> when none is scheduled.</summary>
+    public TimeSpan NextDueIn
+    {
+        get
+        {
+            lock (_gate)
+            {
+                var first = _timers.FirstOrDefault();
+                if (first.Value is null) return TimeSpan.MaxValue;
+                return new DateTimeOffset(first.Key.Ticks, TimeSpan.Zero) - _now;
+            }
+        }
+    }
+
     public void Advance(TimeSpan delta)
     {
         if (delta < TimeSpan.Zero) throw new ArgumentOutOfRangeException(nameof(delta));
