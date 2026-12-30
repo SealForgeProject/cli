@@ -22,9 +22,10 @@ The matrix runs on `ubuntu-latest` and `windows-latest` with the SDK pinned in
 
 1. `test` calls the CI workflow.
 2. `build` validates the tag (strict `vMAJOR.MINOR.PATCH` with an optional
-   prerelease suffix, and the tagged commit must be reachable from `main`),
-   runs `pwsh ./scripts/build-release.ps1 -Version <version>`, and uploads
-   `artifacts/` (tool package, four executables, `SHA256SUMS.txt`).
+   prerelease suffix, must match the version in `Directory.Build.props`, and
+   the tagged commit must be reachable from `main`), runs
+   `pwsh ./scripts/build-release.ps1`, and uploads `artifacts/` (tool package,
+   four executables, `SHA256SUMS.txt`).
 3. `publish-nuget` uses the `release` environment and exchanges a GitHub OIDC
    token for a short-lived NuGet API key through `NuGet/login@v1`, then pushes
    `sealforge.<version>.nupkg` to nuget.org with `--skip-duplicate`.
@@ -41,12 +42,15 @@ overwritten (NuGet versions are immutable once published), and an already
 published GitHub Release is left unchanged (immutable releases lock its assets
 and tag). A release that needs changes gets a new version.
 
-Release with:
+Release with a tag matching the version in `Directory.Build.props`:
 
 ```bash
-git tag v1.1.0
-git push origin v1.1.0
+git tag "v<version>"
+git push origin "v<version>"
 ```
+
+`<version>` comes from `<VersionPrefix>` in `Directory.Build.props`; the release
+workflow rejects a tag that does not match it.
 
 ## Verifying a release
 
@@ -55,9 +59,10 @@ the assets into one directory, check the checksums, then verify the release and
 its files with GitHub CLI:
 
 ```bash
+tag="v<version>"
 sha256sum -c SHA256SUMS.txt
-gh release verify v1.1.0 --repo SealForgeProject/cli
-gh release verify-asset v1.1.0 sealforge-linux-x64 --repo SealForgeProject/cli
+gh release verify "$tag" --repo SealForgeProject/cli
+gh release verify-asset "$tag" sealforge-linux-x64 --repo SealForgeProject/cli
 gh attestation verify sealforge-linux-x64 --repo SealForgeProject/cli
 ```
 

@@ -31,6 +31,11 @@ jobs:
         with:
           fetch-depth: 0
 
+      - name: Setup .NET
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6
+        with:
+          global-json-file: global.json
+
       - name: Validate release tag
         id: version
         run: |
@@ -44,15 +49,20 @@ jobs:
             echo "::error::Release tag must point at a commit on main."
             exit 1
           fi
-          echo "version=${tag#v}" >> "$GITHUB_OUTPUT"
-
-      - name: Setup .NET
-        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6
-        with:
-          global-json-file: global.json
+          version="$(dotnet msbuild src/SealForge.Cli/SealForge.Cli.csproj -getProperty:Version -nologo | tr -d '\r\n')"
+          if [[ -z "$version" ]]; then
+            echo "::error::Directory.Build.props did not provide a version."
+            exit 1
+          fi
+          expected="v$version"
+          if [[ "$tag" != "$expected" ]]; then
+            echo "::error::Release tag $tag does not match Directory.Build.props version $expected."
+            exit 1
+          fi
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
 
       - name: Build distributions
-        run: pwsh ./scripts/build-release.ps1 -Version "${{ steps.version.outputs.version }}"
+        run: pwsh ./scripts/build-release.ps1
 
       - name: Upload distributions
         uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
